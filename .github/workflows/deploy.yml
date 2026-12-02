@@ -1,0 +1,48 @@
+name: Auto Deploy GoodJob CRM (LM-01)
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: goodjob-crm-lm01-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-build:
+    name: Cloud Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: |
+          npm ci || npm install
+          npm --prefix whatsapp-plugin ci --workspaces=false || npm --prefix whatsapp-plugin install --workspaces=false
+
+      - name: Build all workspaces and WhatsApp plugin
+        run: npm run build
+
+  deploy:
+    name: Zero-Data-Loss Deploy on LM-01
+    needs: verify-build
+    runs-on: [self-hosted, windows, goodjob-lm01]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build, backup MySQL, swap app and healthcheck
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\scripts\windows-server-deploy.ps1" -SourceDir "$env:GITHUB_WORKSPACE" -ServerRoot "D:\GoodJobServer"
