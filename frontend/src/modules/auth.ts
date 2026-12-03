@@ -255,6 +255,7 @@ export const viewPermissionRequirements: Record<string, string> = {
   whatsapp: "communication.read",
   wecom: "communication.read",
   pipeline: "deal.read",
+  "quick-quote": "document.read",
   documents: "document.read",
   "file-center": "training.read",
   commission: "commission.read",

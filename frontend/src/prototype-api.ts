@@ -177,6 +177,7 @@ import {
   setThemeStatus, workspaceViewStorageKey
 } from "./modules/navigation";
 import { disposeContainerLoad, renderContainerLoad } from "./modules/container-load";
+import { renderQuickQuote } from "./modules/quick-quote";
 import { renderEmailReturnFlow } from "./modules/email-return-flow";
 import { MAIL_SECTION_ITEMS, loadMailCenter, mcComposeDraftSaveNow, renderMailSectionNav } from "./modules/mail-center";
 import { loadOrders, openOrderDetail, ordWireList } from "./modules/orders";
@@ -4553,6 +4554,9 @@ export function activateNavView(view: string, after?: () => void) {
   }
   if (view === "container-load") {
     renderContainerLoad();
+  }
+  if (view === "quick-quote") {
+    renderQuickQuote();
   }
   if (view === "ai-agent") {
     renderAgent(state.agentRun);

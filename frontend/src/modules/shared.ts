@@ -316,6 +316,7 @@ export const viewLabels: Record<string, string> = {
   "order-detail": "订单详情",
   reminders: "跟进提醒",
   "plan-growth": "计划任务",
+  "quick-quote": "快速报价",
   documents: "单据平台",
   "file-center": "文件中心",
   commission: "提成对账",
