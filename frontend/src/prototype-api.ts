@@ -147,7 +147,7 @@ import {
 } from "./modules/database-maintenance";
 import {
   bulkDeleteProducts, closeProductModal, currentProductVisibleIds, deleteProduct, editingProductId,
-  openProductCategoryManager, openProductDrawer, openProductModal, renderProducts, saveProduct
+  importFilamentCatalog, openProductCategoryManager, openProductDrawer, openProductModal, renderProducts, saveProduct
 } from "./modules/products";
 import {
   addShipmentItemRow, bulkDeleteShipments, currentShipmentVisibleIds, deleteShipment, openShipmentDrawer,
@@ -3554,6 +3554,8 @@ function installEvents() {
   // ===== 产品维护事件绑定 =====
   qs<HTMLButtonElement>("#productAddButton")?.addEventListener("click", () => openProductModal());
   qs<HTMLButtonElement>("#productEmptyAdd")?.addEventListener("click", () => openProductModal());
+  qs<HTMLButtonElement>("#productImportFilamentButton")?.addEventListener("click", (event) => void importFilamentCatalog(event.currentTarget as HTMLButtonElement));
+  qs<HTMLButtonElement>("#productEmptyImportFilament")?.addEventListener("click", (event) => void importFilamentCatalog(event.currentTarget as HTMLButtonElement));
   qs<HTMLButtonElement>("#productCategoryManageButton")?.addEventListener("click", openProductCategoryManager);
   qs<HTMLButtonElement>("#productBulkDelete")?.addEventListener("click", () => void bulkDeleteProducts());
   qs<HTMLInputElement>("#productSelectAll")?.addEventListener("change", (event) => {

@@ -757,9 +757,13 @@ export async function createMysqlStore(
           item.netWeight ?? null, item.packWeight ?? null,
           item.packLength ?? null, item.packWidth ?? null, item.packHeight ?? null,
           item.unitsPerCarton ?? null,
+          item.costPrice ?? null, item.costCurrency || "CNY",
+          item.tiersNoTax?.length ? JSON.stringify(item.tiersNoTax) : null,
+          item.tiersTax?.length ? JSON.stringify(item.tiersTax) : null,
+          item.moq ?? null, item.certifications || "",
           item.ownerId, item.teamId, mysqlDate(item.updatedAt)
         ],
-        "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,owner_id,team_id,updated_at)"
+        "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,cost_price,cost_currency,tiers_no_tax,tiers_tax,moq,certifications,owner_id,team_id,updated_at)"
       );
       await connection.commit();
     } catch (err) {
@@ -3591,6 +3595,12 @@ async function ensureSchema(pool: mysql.Pool) {
     pack_width DECIMAL(10,2) NULL,
     pack_height DECIMAL(10,2) NULL,
     units_per_carton INT NULL,
+    cost_price DECIMAL(14,4) NULL,
+    cost_currency VARCHAR(10) NOT NULL DEFAULT 'CNY',
+    tiers_no_tax JSON NULL,
+    tiers_tax JSON NULL,
+    moq INT NULL,
+    certifications VARCHAR(200) NOT NULL DEFAULT '',
     owner_id VARCHAR(64) NOT NULL,
     team_id VARCHAR(64) NOT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -3609,6 +3619,12 @@ async function ensureSchema(pool: mysql.Pool) {
   await ensureColumn(pool, "products", "pack_width", "DECIMAL(10,2) NULL");
   await ensureColumn(pool, "products", "pack_height", "DECIMAL(10,2) NULL");
   await ensureColumn(pool, "products", "units_per_carton", "INT NULL");
+  await ensureColumn(pool, "products", "cost_price", "DECIMAL(14,4) NULL");
+  await ensureColumn(pool, "products", "cost_currency", "VARCHAR(10) NOT NULL DEFAULT 'CNY'");
+  await ensureColumn(pool, "products", "tiers_no_tax", "JSON NULL");
+  await ensureColumn(pool, "products", "tiers_tax", "JSON NULL");
+  await ensureColumn(pool, "products", "moq", "INT NULL");
+  await ensureColumn(pool, "products", "certifications", "VARCHAR(200) NOT NULL DEFAULT ''");
   await pool.query(`CREATE TABLE IF NOT EXISTS shipments (
     id VARCHAR(64) PRIMARY KEY,
     shipment_no VARCHAR(80) NOT NULL DEFAULT '',
@@ -7867,6 +7883,12 @@ async function loadProducts(
     packWidth: optNum(row.pack_width),
     packHeight: optNum(row.pack_height),
     unitsPerCarton: optNum(row.units_per_carton),
+    costPrice: optNum(row.cost_price),
+    costCurrency: row.cost_currency || "CNY",
+    tiersNoTax: parseJsonNumberArray(row.tiers_no_tax),
+    tiersTax: parseJsonNumberArray(row.tiers_tax),
+    moq: optNum(row.moq),
+    certifications: row.certifications || "",
     ownerId: row.owner_id,
     teamId: row.team_id,
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at
@@ -7884,6 +7906,23 @@ function parseJsonArray(value: unknown): string[] {
     }
   }
   return [];
+}
+
+function parseJsonNumberArray(value: unknown): number[] | undefined {
+  let raw: unknown[] | null = null;
+  if (Array.isArray(value)) {
+    raw = value;
+  } else if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) raw = parsed;
+    } catch {
+      raw = value.split(/[,/，\s]+/).filter(Boolean);
+    }
+  }
+  if (!raw || !raw.length) return undefined;
+  const nums = raw.map((item) => Number(item)).filter((n) => Number.isFinite(n) && n >= 0);
+  return nums.length ? nums : undefined;
 }
 
 function parseJsonObject<T>(value: unknown, fallback: T): T {
@@ -12599,7 +12638,7 @@ async function persistAll(pool: mysql.Pool, store: CrmStore) {
       await replaceRows(connection, "acquisition_outcome_feedback", store.acquisitionOutcomeFeedback, (item) => [item.id, item.teamId, item.ownerId, item.dealId, item.customerId, item.leadId || "", item.prospectCandidateId || "", item.tenantProspectId || "", item.organizationId || "", item.campaignId || "", item.campaignVersion || 0, item.strategyId || "", item.runId || "", JSON.stringify(item.providerCodes || []), item.icpAssessmentId || "", item.icpPolicyId || "", item.outcome, item.amount || 0, item.currency || "USD", item.reasonCategory || "", item.reason || "", mysqlDate(item.closedAt), item.attributionConfidence || 0, JSON.stringify(item.attributionReasonCodes || []), item.payloadHash, mysqlDate(item.createdAt)], "(id,team_id,owner_id,deal_id,customer_id,lead_id,prospect_candidate_id,tenant_prospect_id,organization_id,campaign_id,campaign_version,strategy_id,run_id,provider_codes_json,icp_assessment_id,icp_policy_id,outcome,amount,currency,reason_category,reason_text,closed_at,attribution_confidence,attribution_reason_codes_json,payload_hash,created_at)");
       await replaceRows(connection, "prospect_strategy_suggestions", store.prospectStrategySuggestions, (item) => [item.id, item.teamId, item.ownerId, item.campaignId, item.campaignVersion || 0, item.strategyId, item.suggestionType, JSON.stringify(item.sampleMetrics || {}), JSON.stringify(item.proposedAdjustments || {}), item.rationale || "", JSON.stringify(item.reasonCodes || []), item.sampleFrom ? mysqlDate(item.sampleFrom) : null, item.sampleTo ? mysqlDate(item.sampleTo) : null, item.payloadHash, item.status, item.reviewedBy || "", item.reviewedAt ? mysqlDate(item.reviewedAt) : null, item.reviewNote || "", mysqlDate(item.createdAt), mysqlDate(item.updatedAt)], "(id,team_id,owner_id,campaign_id,campaign_version,strategy_id,suggestion_type,sample_metrics_json,proposed_adjustments_json,rationale,reason_codes_json,sample_from,sample_to,payload_hash,suggestion_status,reviewed_by,reviewed_at,review_note,created_at,updated_at)");
     await replaceRows(connection, "ai_model_configs", store.aiModelConfigs, (item) => [item.id, item.provider, item.protocol || "openai-compatible", item.name, item.baseUrl, item.model, encryptAiModelApiKey(item, item.apiKey), item.enabled, item.temperature ?? 0.1, item.useLeadFinder ?? true, item.useWebsiteParse ?? true, item.useScoring ?? true, item.useEmailDraft ?? true, item.useExam ?? false, item.lastTestAt ? mysqlDate(item.lastTestAt) : null, item.lastTestStatus || "untested", item.lastTestMessage || "", item.webSearchStatus || "untested", item.webSearchTestAt ? mysqlDate(item.webSearchTestAt) : null, item.webSearchTestMessage || "", item.webSearchCitationCount || 0, item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,provider,protocol,name,base_url,model,api_key,enabled,temperature,use_lead_finder,use_website_parse,use_scoring,use_email_draft,use_exam,last_test_at,last_test_status,last_test_message,web_search_status,web_search_test_at,web_search_test_message,web_search_citation_count,owner_id,team_id,updated_at)");
-	    await replaceRows(connection, "products", store.products, (item) => [item.id, item.nameZh, item.nameEn, item.model, item.category, item.unit, item.price, item.currency, item.hsCode, item.descriptionZh, item.descriptionEn, JSON.stringify(item.tags || []), item.imageUrl, item.sku || "", item.material || "", item.color || "", item.sizeSpec || "", item.netWeight ?? null, item.packWeight ?? null, item.packLength ?? null, item.packWidth ?? null, item.packHeight ?? null, item.unitsPerCarton ?? null, item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,owner_id,team_id,updated_at)");
+	    await replaceRows(connection, "products", store.products, (item) => [item.id, item.nameZh, item.nameEn, item.model, item.category, item.unit, item.price, item.currency, item.hsCode, item.descriptionZh, item.descriptionEn, JSON.stringify(item.tags || []), item.imageUrl, item.sku || "", item.material || "", item.color || "", item.sizeSpec || "", item.netWeight ?? null, item.packWeight ?? null, item.packLength ?? null, item.packWidth ?? null, item.packHeight ?? null, item.unitsPerCarton ?? null, item.costPrice ?? null, item.costCurrency || "CNY", item.tiersNoTax?.length ? JSON.stringify(item.tiersNoTax) : null, item.tiersTax?.length ? JSON.stringify(item.tiersTax) : null, item.moq ?? null, item.certifications || "", item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,cost_price,cost_currency,tiers_no_tax,tiers_tax,moq,certifications,owner_id,team_id,updated_at)");
     await replaceRows(connection, "shipments", store.shipments, (item) => [item.id, item.shipmentNo, item.dealId, item.dealTitle, item.customerName, item.destinationCountry || "", item.destinationPort || "", item.destinationAddress || "", item.courier, item.trackingCode, item.trackingImageUrl, item.status, item.statusSource || "local", item.lastSyncedAt || "", item.syncError || "", JSON.stringify(item.trackingEvents || []), item.shippedAt, item.estimatedArrival, item.note, JSON.stringify(item.items || []), item.orderId || "", item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,shipment_no,deal_id,deal_title,customer_name,destination_country,destination_port,destination_address,courier,tracking_code,tracking_image_url,status,status_source,last_synced_at,sync_error,tracking_events,shipped_at,estimated_arrival,note,items,order_id,owner_id,team_id,updated_at)");
 	    await replaceRows(connection, "orders", store.orders, (item) => [
 	      item.id, item.orderNo, item.companyOrderNo || "", item.dealId || null, item.splitSeq || 1, item.customerId, item.customerName,

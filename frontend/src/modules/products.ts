@@ -54,6 +54,9 @@ function specSummaryHtml(p: Product): string {
  */
 function packLineHtml(p: Product): string {
   const bits: string[] = [];
+  if (p.costPrice != null) bits.push(`成本 ${numText(p.costPrice)} ${p.costCurrency || "CNY"}`);
+  if (p.tiersTax?.length) bits.push(`含税阶梯 ${p.tiersTax.join("/")}`);
+  if (p.moq != null) bits.push(`MOQ ${numText(p.moq)}`);
   if (p.packWeight != null) bits.push(`G.W. ${numText(p.packWeight)}kg`);
   if (p.netWeight != null) bits.push(`N.W. ${numText(p.netWeight)}kg`);
   if (p.packLength && p.packWidth && p.packHeight) {
@@ -108,7 +111,7 @@ export function renderProducts() {
     if (productCategoryFilterValue && p.category !== productCategoryFilterValue) return false;
     if (curFilter && p.currency !== curFilter) return false;
     if (search) {
-      const hay = `${p.nameZh} ${p.nameEn} ${p.model} ${p.hsCode} ${p.category} ${(p.tags || []).join(" ")}`.toLowerCase();
+      const hay = `${p.nameZh} ${p.nameEn} ${p.model} ${p.sku || ""} ${p.material || ""} ${p.hsCode} ${p.category} ${p.certifications || ""} ${(p.tags || []).join(" ")}`.toLowerCase();
       if (!hay.includes(search)) return false;
     }
     return true;
@@ -347,6 +350,14 @@ export function openProductDrawer(p: Product) {
     cartonDim ? `<div><dt>外箱尺寸</dt><dd class="pc-mono">${cartonDim}</dd></div>` : "",
     ctn ? `<div><dt>装箱 / 体积</dt><dd class="pc-mono">${ctn}</dd></div>` : ""
   ].filter(Boolean).join("");
+  const hasCostInfo = Boolean(p.costPrice != null || p.tiersNoTax?.length || p.tiersTax?.length || p.moq != null || p.certifications);
+  const costRows = [
+    p.costPrice != null ? `<div><dt>出厂基准成本</dt><dd class="pc-mono">${formatNumber(p.costPrice)} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
+    p.tiersNoTax?.length ? `<div><dt>未税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersNoTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
+    p.tiersTax?.length ? `<div><dt>含税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
+    p.moq != null ? `<div><dt>最小起订量 MOQ</dt><dd class="pc-mono">${numText(p.moq)} ${escapeHtml(p.unit || "")}</dd></div>` : "",
+    p.certifications ? `<div><dt>认证 / 合规</dt><dd>${escapeHtml(p.certifications)}</dd></div>` : ""
+  ].filter(Boolean).join("");
   inner.innerHTML = `
     <header class="pc-drawer-head">
       <div>
@@ -366,6 +377,7 @@ export function openProductDrawer(p: Product) {
         <div><dt>HS 编码</dt><dd class="pc-mono">${escapeHtml(p.hsCode) || "—"}</dd></div>
         <div><dt>更新时间</dt><dd>${formatProductDate(p.updatedAt)}</dd></div>
       </dl>
+      ${hasCostInfo ? `<div class="pc-drawer-sec"><h4>外贸核价与合规</h4><dl class="pc-def">${costRows}</dl></div>` : ""}
       ${hasSpec ? `<div class="pc-drawer-sec"><h4>规格与包装</h4><dl class="pc-def">${specRows}</dl></div>` : ""}
       <div class="pc-drawer-sec"><h4>标签</h4><div class="pc-tags">${tags}</div></div>
       ${p.descriptionZh ? `<div class="pc-drawer-sec"><h4>中文描述</h4><p class="pc-desc">${escapeHtml(p.descriptionZh)}</p></div>` : ""}
@@ -428,6 +440,12 @@ export function openProductModal(product?: Product) {
   set("#productPackWidth", numText(product?.packWidth));
   set("#productPackHeight", numText(product?.packHeight));
   set("#productUnitsPerCarton", numText(product?.unitsPerCarton));
+  set("#productCostPrice", numText(product?.costPrice));
+  set("#productCostCurrency", product?.costCurrency || "CNY");
+  set("#productTiersNoTax", (product?.tiersNoTax || []).join(", "));
+  set("#productTiersTax", (product?.tiersTax || []).join(", "));
+  set("#productMoq", numText(product?.moq));
+  set("#productCertifications", product?.certifications || "");
   set("#productImageUrl", product?.imageUrl || "");
   set("#productDescriptionZh", product?.descriptionZh || "");
   set("#productDescriptionEn", product?.descriptionEn || "");
@@ -459,7 +477,9 @@ export async function saveProduct() {
     ["#productPackLength", "外箱长", false],
     ["#productPackWidth", "外箱宽", false],
     ["#productPackHeight", "外箱高", false],
-    ["#productUnitsPerCarton", "每箱装箱数", true]
+    ["#productUnitsPerCarton", "每箱装箱数", true],
+    ["#productCostPrice", "出厂基准成本价", false],
+    ["#productMoq", "最小起订量 MOQ", true]
   ];
   const nums: Record<string, number | null> = {};
   for (const [sel, label, isInteger] of numFields) {
@@ -469,6 +489,25 @@ export async function saveProduct() {
     if (!Number.isFinite(n) || n < 0) { toast(`${label}需为不小于 0 的数字`, "error"); return; }
     nums[sel] = isInteger ? Math.round(n) : n;
   }
+  const parseTierList = (sel: string, label: string): number[] | null | "invalid" => {
+    const raw = get(sel);
+    if (!raw) return null;
+    const parts = raw.split(/[,/，\s]+/).filter(Boolean);
+    const out: number[] = [];
+    for (const part of parts) {
+      const n = Number(part);
+      if (!Number.isFinite(n) || n < 0) {
+        toast(`${label}需为逗号分隔的非负数字`, "error");
+        return "invalid";
+      }
+      out.push(n);
+    }
+    return out.length ? out : null;
+  };
+  const tiersNoTax = parseTierList("#productTiersNoTax", "未税阶梯价");
+  if (tiersNoTax === "invalid") return;
+  const tiersTax = parseTierList("#productTiersTax", "含税阶梯价");
+  if (tiersTax === "invalid") return;
   let imageUrl = get("#productImageUrl");
   const imageFile = qs<HTMLInputElement>("#productImageFile")?.files?.[0];
   if (imageFile) {
@@ -498,6 +537,12 @@ export async function saveProduct() {
     packWidth: nums["#productPackWidth"],
     packHeight: nums["#productPackHeight"],
     unitsPerCarton: nums["#productUnitsPerCarton"],
+    costPrice: nums["#productCostPrice"],
+    costCurrency: get("#productCostCurrency") || "CNY",
+    tiersNoTax,
+    tiersTax,
+    moq: nums["#productMoq"],
+    certifications: get("#productCertifications"),
     imageUrl
   };
   const btn = qs<HTMLButtonElement>("#productSaveButton");
@@ -580,6 +625,49 @@ export async function bulkDeleteProducts() {
   } finally {
     setButtonPending(button, false, "删除", "删除中");
     if (button) button.disabled = state.selectedProductIds.length === 0;
+  }
+}
+
+export async function importFilamentCatalog(button?: HTMLButtonElement) {
+  const confirmed = await confirmAction({
+    title: "导入 3D 打印耗材标准库（68 SKU）",
+    message: "将把 3D 打印通用耗材、SC 工厂阶梯价耗材、色母粒及原色树脂颗粒等 68 个标准外贸产品写入当前团队产品库。",
+    consequences: [
+      "已存在相同 SKU 或品名的产品会自动跳过，绝不覆盖你已修改的价格与备注",
+      "同步补充分类、中英文品名、真实毛重（1.31kg/1.34kg）、HS 编码与阶梯成本价"
+    ],
+    confirmLabel: "确认导入",
+    tone: "normal"
+  });
+  if (!confirmed) return;
+  const targetBtn = button || qs<HTMLButtonElement>("#productImportFilamentButton");
+  const idleLabel = targetBtn?.textContent?.trim() || "导入 3D 耗材库";
+  if (targetBtn) setButtonPending(targetBtn, true, idleLabel, "导入中…");
+  try {
+    const result = await api<{ added: number; skipped: number; total: number; products: Product[]; categories: string[] }>(
+      "/api/tools/products/import-filament-catalog",
+      { method: "POST" }
+    );
+    state.products = result.products || state.products;
+    state.productCategories = result.categories || state.productCategories;
+    renderProducts();
+    toast(
+      result.added > 0
+        ? `已导入 ${result.added} 个 3D 耗材产品${result.skipped ? `（跳过 ${result.skipped} 个已存在）` : ""}`
+        : `标准库 68 个产品均已存在，未重复导入`,
+      "ok"
+    );
+    void recordLog({
+      level: "success",
+      category: "product",
+      action: "import_filament_catalog",
+      message: `一键导入 3D 打印耗材标准库：新增 ${result.added} 个，跳过 ${result.skipped} 个`,
+      meta: { added: result.added, skipped: result.skipped, total: result.total }
+    });
+  } catch (err) {
+    toast(err instanceof Error ? err.message : "导入失败", "error");
+  } finally {
+    if (targetBtn) setButtonPending(targetBtn, false, idleLabel, "导入中…");
   }
 }
 

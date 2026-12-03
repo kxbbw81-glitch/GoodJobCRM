@@ -4137,6 +4137,18 @@ export interface Product {
   packHeight?: number;
   /** 每箱装箱数（pcs/ctn），装柜量与订舱用。 */
   unitsPerCarton?: number;
+  /** 出厂基准成本价（默认按 costCurrency 计价，常用于外贸核价与毛利测算）。 */
+  costPrice?: number;
+  /** 成本币种（默认 CNY）。 */
+  costCurrency?: string;
+  /** 未税阶梯出厂价（例如 [25, 24.5, 22]）。 */
+  tiersNoTax?: number[];
+  /** 含税阶梯出厂价（例如 [27.5, 26.95, 24.2]）。 */
+  tiersTax?: number[];
+  /** 最小起订量（MOQ）。 */
+  moq?: number;
+  /** 认证与合规标识（如 ROHS / PAHS / SVHC / CE）。 */
+  certifications?: string;
   imageUrl: string;
   ownerId: string;
   teamId: string;

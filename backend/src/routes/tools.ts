@@ -21,6 +21,7 @@ import { getStore } from "../store.js";
 import { providerErrorFromUnknown } from "../provider-contract.js";
 import { syncOrderFulfillment } from "../order-service.js";
 import { recognizeTrackingCode } from "../shipment-ocr.js";
+import { FILAMENT_CATALOG_SEED } from "../filament-catalog-seed.js";
 import {
   asyncRoute,
   businessCardRecognizer,
@@ -795,7 +796,13 @@ export function registerToolsRoutes(app: Express) {
       packWidth: z.number().min(0).nullable().optional(),
       packHeight: z.number().min(0).nullable().optional(),
       packWeight: z.number().min(0).nullable().optional(),
-      unitsPerCarton: z.number().int().min(0).max(1000000).nullable().optional()
+      unitsPerCarton: z.number().int().min(0).max(1000000).nullable().optional(),
+      costPrice: z.number().min(0).nullable().optional(),
+      costCurrency: z.string().max(10).optional(),
+      tiersNoTax: z.array(z.number().min(0)).max(20).nullable().optional(),
+      tiersTax: z.array(z.number().min(0)).max(20).nullable().optional(),
+      moq: z.number().int().min(0).max(10000000).nullable().optional(),
+      certifications: z.string().max(200).optional()
     });
     let body;
     try {
@@ -828,8 +835,8 @@ export function registerToolsRoutes(app: Express) {
     };
     // 规格与包装按「传了才写」合并：Object.assign 会把显式 undefined 一起盖上去，
     // 写成 `packWeight: body.packWeight` 等于「没传就清空」，对只改单个字段的调用方是灾难。
-    const specPatch: Record<string, string | number | undefined> = {};
-    for (const key of ["sku", "material", "color", "sizeSpec", "netWeight", "packLength", "packWidth", "packHeight", "packWeight", "unitsPerCarton"] as const) {
+    const specPatch: Record<string, string | number | number[] | undefined> = {};
+    for (const key of ["sku", "material", "color", "sizeSpec", "netWeight", "packLength", "packWidth", "packHeight", "packWeight", "unitsPerCarton", "costPrice", "costCurrency", "tiersNoTax", "tiersTax", "moq", "certifications"] as const) {
       const value = body[key];
       if (value === undefined) continue;
       // 显式传 null = 用户清空了这一项，要写成 undefined 把老值抹掉
@@ -841,6 +848,97 @@ export function registerToolsRoutes(app: Express) {
     // 轻量级、同步落库：仅写 products 表，毫秒级完成，避免全量快照的卡顿，同时保证刷新不丢数据
     await store.persistProducts().catch((err) => console.error("products persist failed:", err));
     res.json({ product, products: store.products.filter((item) => canSeeOwner(req.user!, item.ownerId, item.teamId)), categories: productCategoriesForUser(req.user!) });
+  }));
+
+  app.post("/api/tools/products/import-filament-catalog", requireAuth, asyncRoute(async (req, res) => {
+    const store = getStore();
+    const teamId = req.user!.teamId;
+    const ownerId = req.user!.id;
+    const now = new Date().toISOString();
+    const existingKeys = new Set(
+      store.products
+        .filter((item) => item.teamId === teamId)
+        .flatMap((item) => [
+          item.sku ? item.sku.trim().toLowerCase() : "",
+          item.nameZh ? item.nameZh.trim().toLowerCase() : ""
+        ])
+        .filter(Boolean)
+    );
+    let added = 0;
+    let skipped = 0;
+    const categoriesToAdd = new Set<string>();
+    const newProducts: Product[] = [];
+
+    for (let i = 0; i < FILAMENT_CATALOG_SEED.length; i += 1) {
+      const seed = FILAMENT_CATALOG_SEED[i];
+      if (existingKeys.has(seed.sku.toLowerCase()) || existingKeys.has(seed.nameZh.toLowerCase())) {
+        skipped += 1;
+        continue;
+      }
+      categoriesToAdd.add(seed.category);
+      const product: Product = {
+        id: `prod_flm_${seed.seedKey}_${Date.now()}_${i}`,
+        nameZh: seed.nameZh,
+        nameEn: seed.nameEn,
+        model: seed.model,
+        category: seed.category,
+        unit: seed.unit,
+        price: seed.price,
+        currency: seed.currency,
+        hsCode: seed.hsCode,
+        descriptionZh: seed.descriptionZh,
+        descriptionEn: seed.descriptionEn,
+        tags: seed.tags,
+        imageUrl: "",
+        sku: seed.sku,
+        material: seed.material,
+        color: seed.color,
+        sizeSpec: seed.sizeSpec,
+        netWeight: seed.netWeight,
+        packWeight: seed.packWeight,
+        packLength: seed.packLength,
+        packWidth: seed.packWidth,
+        packHeight: seed.packHeight,
+        unitsPerCarton: seed.unitsPerCarton,
+        costPrice: seed.costPrice,
+        costCurrency: seed.costCurrency,
+        tiersNoTax: seed.tiersNoTax,
+        tiersTax: seed.tiersTax,
+        moq: seed.moq,
+        certifications: seed.certifications,
+        ownerId,
+        teamId,
+        updatedAt: now
+      };
+      newProducts.push(product);
+      existingKeys.add(seed.sku.toLowerCase());
+      existingKeys.add(seed.nameZh.toLowerCase());
+      added += 1;
+    }
+
+    if (newProducts.length > 0) {
+      store.products.unshift(...newProducts);
+      const existingCats = productCategoriesForUser(req.user!);
+      const mergedCats = [...existingCats];
+      for (const cat of categoriesToAdd) {
+        if (!mergedCats.some((c) => c.toLocaleLowerCase() === cat.toLocaleLowerCase())) {
+          mergedCats.push(cat);
+        }
+      }
+      saveTeamProductCategoryConfig(req.user!, mergedCats);
+      await store.persistProducts().catch((err) => console.error("filament catalog persistProducts failed:", err));
+      void store.persist().catch((err) => console.error("filament catalog persist categories failed:", err));
+    }
+
+    res.json({
+      added,
+      skipped,
+      total: FILAMENT_CATALOG_SEED.length,
+      products: store.products
+        .filter((item) => canSeeOwner(req.user!, item.ownerId, item.teamId))
+        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
+      categories: productCategoriesForUser(req.user!)
+    });
   }));
 
   app.delete("/api/tools/products/:id", requireAuth, asyncRoute(async (req, res) => {

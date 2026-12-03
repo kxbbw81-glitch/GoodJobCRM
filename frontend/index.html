@@ -34741,6 +34741,7 @@ body.platform-mode .workspace-tabs { display:none !important; }
               </div>
               <span class="selection-count" id="productSelCount" hidden>已选 0 项</span>
               <button class="btn btn-ghost danger" id="productBulkDelete" type="button" data-permission="product.manage" disabled>删除</button>
+              <button class="btn" id="productImportFilamentButton" type="button" data-permission="product.manage">导入 3D 耗材库</button>
               <button class="btn btn-primary" id="productAddButton" data-permission="product.manage">+ 新增产品</button>
             </div>
 
@@ -34752,7 +34753,10 @@ body.platform-mode .workspace-tabs { display:none !important; }
                 </div>
                 <h3>还没有产品</h3>
                 <p>先把常出口的产品维护进来，开 PI / CI 时就能直接选用，省去反复手敲品名、规格与单价。</p>
-                <button class="btn btn-primary" id="productEmptyAdd">+ 新增第一个产品</button>
+                <div class="inline-actions" style="justify-content:center;gap:10px;">
+                  <button class="btn" id="productEmptyImportFilament" type="button" data-permission="product.manage">一键导入 3D 耗材标准库（68 SKU）</button>
+                  <button class="btn btn-primary" id="productEmptyAdd">+ 新增第一个产品</button>
+                </div>
               </div>
             </div>
           </div>
@@ -34850,6 +34854,8 @@ body.platform-mode .workspace-tabs { display:none !important; }
                   <option value="m2">m²（平米）</option>
                   <option value="m3">m³（立方）</option>
                   <option value="box">box（箱）</option>
+                  <option value="spool">spool（卷）</option>
+                  <option value="bottle">bottle（瓶）</option>
                   <option value="roll">roll（卷）</option>
                   <option value="lot">lot（批）</option>
                 </select>
@@ -34872,6 +34878,38 @@ body.platform-mode .workspace-tabs { display:none !important; }
                   <option value="VND">VND（越南盾）</option>
                   <option value="IDR">IDR（印尼盾）</option>
                 </select>
+              </label>
+              <div class="pm-section span-2">
+                <b>外贸核价与阶梯成本</b>
+                <small>出厂成本、未税/含税阶梯价、MOQ 与认证信息，供快速报价与毛利测算直接调用</small>
+              </div>
+              <label class="form-item">
+                <span>出厂基准成本价</span>
+                <input type="number" id="productCostPrice" placeholder="如 36" min="0" step="0.01">
+              </label>
+              <label class="form-item">
+                <span>成本币种</span>
+                <select id="productCostCurrency" class="select">
+                  <option value="CNY">CNY（人民币）</option>
+                  <option value="USD">USD（美元）</option>
+                  <option value="EUR">EUR（欧元）</option>
+                </select>
+              </label>
+              <label class="form-item">
+                <span>未税阶梯价（逗号分隔）</span>
+                <input type="text" id="productTiersNoTax" placeholder="如 25, 24.5, 22" maxlength="120">
+              </label>
+              <label class="form-item">
+                <span>含税阶梯价（逗号分隔）</span>
+                <input type="text" id="productTiersTax" placeholder="如 27.5, 26.95, 24.2" maxlength="120">
+              </label>
+              <label class="form-item">
+                <span>最小起订量 MOQ</span>
+                <input type="number" id="productMoq" placeholder="如 100" min="0" step="1">
+              </label>
+              <label class="form-item">
+                <span>认证 / 合规标识</span>
+                <input type="text" id="productCertifications" placeholder="如 ROHS / PAHS / SVHC" maxlength="200">
               </label>
               <label class="form-item">
                 <span>HS 编码</span>
