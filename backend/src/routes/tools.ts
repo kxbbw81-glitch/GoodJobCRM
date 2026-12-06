@@ -16,7 +16,7 @@ import { assertAiBaseUrlAllowed } from "../ai-http-security.js";
 import { buildTrackingUpdate, getTrackingProvider, isSyncable } from "../tracking-provider.js";
 import { callAiModel, callAiModelWithWebSearch } from "../ai-model-runtime.js";
 import { aiWebSearchPolicy } from "../ai-web-search-policy.js";
-import { type AiModelConfig, type LogEntry, type OcrJob, type Order, type Product, type SessionUser, type Shipment, type ShipmentItem, type TeamSystemSettings } from "../types.js";
+import { type AiModelConfig, type LogEntry, type OcrJob, type Order, type Product, type QuickQuoteLineItem, type QuickQuoteRecord, type QuickQuoteStatus, type QuickQuoteTeamRules, type SessionUser, type Shipment, type ShipmentItem, type TeamSystemSettings } from "../types.js";
 import { getStore } from "../store.js";
 import { providerErrorFromUnknown } from "../provider-contract.js";
 import { syncOrderFulfillment } from "../order-service.js";
@@ -169,6 +169,43 @@ function productCategoriesForUser(user: SessionUser) {
   return [...names.values()].sort((a, b) => a.localeCompare(b, "zh-CN"));
 }
 
+function defaultQuickQuoteRules(): QuickQuoteTeamRules {
+  return {
+    freeSampleSpools: 3,
+    sampleRefundBulkSpools: 500,
+    sampleRefundMaxSpools: 10,
+    bulkMoqSpools: 100,
+    oemMoqSpools: 500,
+    minMarginStdPct: 12,
+    minMarginSpecPct: 20,
+    catalogUrl: "https://drive.google.com/drive/folders/3D-Filament-Catalog",
+    customFooterNoteEn: "",
+    customFooterNoteZh: ""
+  };
+}
+
+function quickQuoteRulesForUser(user: SessionUser): QuickQuoteTeamRules {
+  const store = getStore();
+  const current = store.teamSystemSettings.find((item) => item.teamId === user.teamId);
+  return { ...defaultQuickQuoteRules(), ...(current?.quickQuoteRules || {}) };
+}
+
+function saveTeamQuickQuoteRules(user: SessionUser, rules: QuickQuoteTeamRules) {
+  const store = getStore();
+  const current = store.teamSystemSettings.find((item) => item.teamId === user.teamId);
+  const settings: TeamSystemSettings = {
+    teamId: user.teamId,
+    requireDocumentExcelApproval: current?.requireDocumentExcelApproval || false,
+    productCategories: current?.productCategories,
+    quickQuoteRules: rules,
+    ocrProviderConfigEncrypted: current?.ocrProviderConfigEncrypted,
+    updatedBy: user.id,
+    updatedAt: new Date().toISOString()
+  };
+  if (current) Object.assign(current, settings);
+  else store.teamSystemSettings.push(settings);
+}
+
 function saveTeamProductCategoryConfig(user: SessionUser, categories: string[]) {
   const store = getStore();
   const current = store.teamSystemSettings.find((item) => item.teamId === user.teamId);
@@ -176,6 +213,8 @@ function saveTeamProductCategoryConfig(user: SessionUser, categories: string[]) 
     teamId: user.teamId,
     requireDocumentExcelApproval: current?.requireDocumentExcelApproval || false,
     productCategories: categories,
+    quickQuoteRules: current?.quickQuoteRules,
+    ocrProviderConfigEncrypted: current?.ocrProviderConfigEncrypted,
     updatedBy: user.id,
     updatedAt: new Date().toISOString()
   };
@@ -952,6 +991,293 @@ export function registerToolsRoutes(app: Express) {
     store.products.splice(index, 1);
     await store.persistProducts().catch((err) => console.error("products delete persist failed:", err));
     res.json({ product: removed, products: store.products.filter((item) => canSeeOwner(req.user!, item.ownerId, item.teamId)), categories: productCategoriesForUser(req.user!) });
+  }));
+
+  // ===== 外贸快速报价台账 & 团队报价规则 =====
+  const visibleQuickQuotes = (user: SessionUser) =>
+    getStore().quickQuoteRecords
+      .filter((item) => canSeeOwner(user, item.ownerId, item.teamId))
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+
+  app.get("/api/tools/quick-quotes", requireAuth, (req, res) => {
+    res.json({
+      records: visibleQuickQuotes(req.user!),
+      rules: quickQuoteRulesForUser(req.user!)
+    });
+  });
+
+  app.get("/api/tools/quick-quote-rules", requireAuth, (req, res) => {
+    res.json({ rules: quickQuoteRulesForUser(req.user!) });
+  });
+
+  app.put("/api/tools/quick-quote-rules", requireAuth, asyncRoute(async (req, res) => {
+    const schema = z.object({
+      freeSampleSpools: z.number().int().min(0).max(50).default(3),
+      sampleRefundBulkSpools: z.number().int().min(10).max(100000).default(500),
+      sampleRefundMaxSpools: z.number().int().min(0).max(500).default(10),
+      bulkMoqSpools: z.number().int().min(1).max(100000).default(100),
+      oemMoqSpools: z.number().int().min(1).max(100000).default(500),
+      minMarginStdPct: z.number().min(-20).max(85).default(12),
+      minMarginSpecPct: z.number().min(-20).max(85).default(20),
+      catalogUrl: z.string().trim().max(500).default(""),
+      customFooterNoteEn: z.string().trim().max(1000).default(""),
+      customFooterNoteZh: z.string().trim().max(1000).default("")
+    });
+    const rules = schema.parse(req.body);
+    saveTeamQuickQuoteRules(req.user!, rules);
+    await getStore().persist();
+    res.json({ rules: quickQuoteRulesForUser(req.user!) });
+  }));
+
+  app.post("/api/tools/quick-quotes", requireAuth, asyncRoute(async (req, res) => {
+    const lineSchema = z.object({
+      id: z.string().max(64).default(""),
+      productId: z.string().max(64).optional(),
+      sku: z.string().max(64).optional(),
+      hsCode: z.string().max(40).default(""),
+      name: z.string().min(1).max(200),
+      enName: z.string().max(200).default(""),
+      specLabel: z.string().max(120).default(""),
+      diameter: z.string().max(32).default(""),
+      spoolType: z.string().max(80).default(""),
+      colorNote: z.string().max(200).default(""),
+      perBox: z.number().min(1).max(100000).default(10),
+      netKg: z.number().min(0).max(100000).default(1),
+      grossKg: z.number().min(0).max(100000).default(1.31),
+      cbm: z.number().min(0).max(1000).default(0.0042),
+      qty: z.number().min(1).max(10000000).default(1),
+      unitCost: z.number().min(0).max(1000000).default(0),
+      oemFee: z.number().min(0).max(1000000).default(0),
+      isSpecialty: z.boolean().optional(),
+      isPellet: z.boolean().optional()
+    });
+    const schema = z.object({
+      id: z.string().max(64).optional(),
+      quoteCode: z.string().trim().min(1).max(64),
+      orderType: z.enum(["SAMPLE", "BULK"]).default("SAMPLE"),
+      status: z.enum(["quoted", "sample_sent", "converted_bulk", "won", "lost"]).optional(),
+      sourceSampleCode: z.string().max(64).default(""),
+      customerId: z.string().max(64).default(""),
+      leadId: z.string().max(64).default(""),
+      company: z.string().max(200).default(""),
+      contact: z.string().max(120).default(""),
+      email: z.string().max(160).default(""),
+      phone: z.string().max(64).default(""),
+      countryCode: z.string().max(32).default("US"),
+      countryName: z.string().max(120).default(""),
+      destDetail: z.string().max(200).default(""),
+      modeId: z.string().max(24).default("FOB"),
+      currency: z.string().max(12).default("USD"),
+      fxRate: z.number().min(0.0001).max(100000).default(7.22),
+      marginPct: z.number().min(-50).max(90).default(25),
+      discountPct: z.number().min(0).max(90).default(0),
+      useRebate: z.boolean().default(true),
+      totalQty: z.number().int().min(0).default(0),
+      totalGrossKg: z.number().min(0).default(0),
+      totalCbm: z.number().min(0).default(0),
+      totalCartons: z.number().int().min(0).default(0),
+      quoteTotalCur: z.number().min(0).default(0),
+      quoteTotalRmb: z.number().min(0).default(0),
+      profitRmb: z.number().default(0),
+      marginRealPct: z.number().default(0),
+      items: z.array(lineSchema).min(1, "请至少包含 1 项报价产品").max(200),
+      logisticsSnapshot: z.record(z.string(), z.number()).optional(),
+      quoteTextSnapshot: z.string().max(60000).default(""),
+      remark: z.string().max(2000).default(""),
+      recordTimeline: z.boolean().default(true)
+    });
+
+    const body = schema.parse(req.body);
+    const store = getStore();
+    const user = req.user!;
+    const now = new Date().toISOString();
+
+    const existing = store.quickQuoteRecords.find(
+      (item) =>
+        canSeeOwner(user, item.ownerId, item.teamId) &&
+        ((body.id && item.id === body.id) || item.quoteCode.toLowerCase() === body.quoteCode.toLowerCase())
+    );
+
+    // 自动匹配客户或线索（若未显式选定，按邮箱同团队匹配）
+    let resolvedCustomerId = body.customerId;
+    let resolvedLeadId = body.leadId;
+    const normEmail = body.email.trim().toLowerCase();
+    if (!resolvedCustomerId && normEmail) {
+      const hitCust = store.customers.find(
+        (c) =>
+          canSeeOwner(user, c.ownerId, c.teamId) &&
+          ((c.email || "").toLowerCase() === normEmail || (c.documentContact || "").toLowerCase().includes(normEmail))
+      );
+      if (hitCust) resolvedCustomerId = hitCust.id;
+    }
+    if (!resolvedCustomerId && !resolvedLeadId && normEmail) {
+      const hitLead = store.leads.find(
+        (l) => canSeeOwner(user, l.ownerId, l.teamId) && (l.email || "").toLowerCase() === normEmail
+      );
+      if (hitLead) resolvedLeadId = hitLead.id;
+    }
+
+    const record: QuickQuoteRecord = {
+      id: existing?.id || `qq_${user.id}_${Date.now()}`,
+      quoteCode: body.quoteCode,
+      orderType: body.orderType,
+      status: body.status || existing?.status || "quoted",
+      sourceSampleCode: body.sourceSampleCode || existing?.sourceSampleCode || "",
+      convertedBulkCode: existing?.convertedBulkCode || "",
+      customerId: resolvedCustomerId,
+      leadId: resolvedLeadId,
+      company: body.company,
+      contact: body.contact,
+      email: body.email,
+      phone: body.phone,
+      countryCode: body.countryCode,
+      countryName: body.countryName,
+      destDetail: body.destDetail,
+      modeId: body.modeId,
+      currency: body.currency,
+      fxRate: body.fxRate,
+      marginPct: body.marginPct,
+      discountPct: body.discountPct,
+      useRebate: body.useRebate,
+      totalQty: body.totalQty,
+      totalGrossKg: body.totalGrossKg,
+      totalCbm: body.totalCbm,
+      totalCartons: body.totalCartons,
+      quoteTotalCur: body.quoteTotalCur,
+      quoteTotalRmb: body.quoteTotalRmb,
+      profitRmb: body.profitRmb,
+      marginRealPct: body.marginRealPct,
+      items: body.items as QuickQuoteLineItem[],
+      logisticsSnapshot: body.logisticsSnapshot,
+      quoteTextSnapshot: body.quoteTextSnapshot,
+      remark: body.remark || existing?.remark || "",
+      ownerId: existing?.ownerId || user.id,
+      ownerName: existing?.ownerName || user.name,
+      teamId: existing?.teamId || user.teamId,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+
+    if (existing) Object.assign(existing, record);
+    else store.quickQuoteRecords.unshift(record);
+
+    // 样品转大货归因：自动标记来源样品单为 converted_bulk
+    let convertedSampleLinked = false;
+    if (record.orderType === "BULK" && record.sourceSampleCode) {
+      const srcSample = store.quickQuoteRecords.find(
+        (item) =>
+          item.teamId === record.teamId &&
+          item.quoteCode.toLowerCase() === record.sourceSampleCode.toLowerCase()
+      );
+      if (srcSample) {
+        srcSample.status = "converted_bulk";
+        srcSample.convertedBulkCode = record.quoteCode;
+        srcSample.updatedAt = now;
+        convertedSampleLinked = true;
+      }
+    }
+
+    await store.persistQuickQuotes().catch((err) => console.error("quick quotes persist failed:", err));
+
+    // 自动沉淀客户或线索跟进时间线（同单号更新原地覆盖，不重复刷屏）
+    let timelineTarget = "";
+    if (body.recordTimeline) {
+      const prodSummary = record.items
+        .slice(0, 3)
+        .map((i) => `${i.name}×${i.qty}`)
+        .join("、") + (record.items.length > 3 ? ` 等${record.items.length}款` : "");
+      const content = `[快速报价 ${record.quoteCode}] ${record.orderType === "SAMPLE" ? "样品单" : "大货单"} · ${record.modeId} · 目的地 ${record.destDetail || record.countryName || record.countryCode} · ${prodSummary} · 报价总额 ${record.currency} ${record.quoteTotalCur.toFixed(2)}`;
+
+      if (resolvedCustomerId) {
+        const cust = store.customers.find((c) => c.id === resolvedCustomerId && canSeeOwner(user, c.ownerId, c.teamId));
+        if (cust) {
+          const prevAct = store.customerActivities.find(
+            (a) => a.customerId === cust.id && a.content.includes(`[快速报价 ${record.quoteCode}]`)
+          );
+          if (prevAct) {
+            prevAct.content = content;
+            prevAct.updatedAt = now;
+            prevAct.editedBy = user.id;
+          } else {
+            store.customerActivities.unshift({
+              id: `ca_qq_${Date.now()}`,
+              customerId: cust.id,
+              type: "email",
+              content,
+              operatorId: user.id,
+              nextReminder: record.orderType === "SAMPLE" ? "3 天后跟进样品意向" : "3 天后跟进大货报价",
+              createdAt: now
+            });
+          }
+          timelineTarget = `客户「${cust.company}」`;
+          void store.persist().catch((err) => console.error("quick quote customer timeline persist failed:", err));
+        }
+      } else if (resolvedLeadId) {
+        const lead = store.leads.find((l) => l.id === resolvedLeadId && canSeeOwner(user, l.ownerId, l.teamId));
+        if (lead) {
+          const prevAct = store.leadActivities.find(
+            (a) => a.leadId === lead.id && a.content.includes(`[快速报价 ${record.quoteCode}]`)
+          );
+          if (prevAct) {
+            prevAct.content = content;
+          } else {
+            store.leadActivities.unshift({
+              id: `la_qq_${Date.now()}`,
+              leadId: lead.id,
+              type: "email",
+              content,
+              operatorId: user.id,
+              nextFollowAt: "3 天后",
+              createdAt: now
+            });
+          }
+          lead.lastActivityAt = "刚刚";
+          timelineTarget = `线索「${lead.company}」`;
+          void store.persist().catch((err) => console.error("quick quote lead timeline persist failed:", err));
+        }
+      }
+    }
+
+    res.json({
+      record,
+      records: visibleQuickQuotes(user),
+      timelineTarget,
+      convertedSampleLinked
+    });
+  }));
+
+  app.patch("/api/tools/quick-quotes/:id/status", requireAuth, asyncRoute(async (req, res) => {
+    const body = z.object({
+      status: z.enum(["quoted", "sample_sent", "converted_bulk", "won", "lost"]) as z.ZodType<QuickQuoteStatus>,
+      remark: z.string().max(2000).optional()
+    }).parse(req.body);
+    const store = getStore();
+    const record = store.quickQuoteRecords.find(
+      (item) => item.id === req.params.id && canSeeOwner(req.user!, item.ownerId, item.teamId)
+    );
+    if (!record) {
+      res.status(404).json({ message: "报价记录不存在或无权限修改" });
+      return;
+    }
+    record.status = body.status;
+    if (body.remark !== undefined) record.remark = body.remark;
+    record.updatedAt = new Date().toISOString();
+    await store.persistQuickQuotes().catch((err) => console.error("quick quote status persist failed:", err));
+    res.json({ record, records: visibleQuickQuotes(req.user!) });
+  }));
+
+  app.delete("/api/tools/quick-quotes/:id", requireAuth, asyncRoute(async (req, res) => {
+    const store = getStore();
+    const index = store.quickQuoteRecords.findIndex(
+      (item) => item.id === req.params.id && canSeeOwner(req.user!, item.ownerId, item.teamId)
+    );
+    if (index < 0) {
+      res.status(404).json({ message: "报价记录不存在或无权限删除" });
+      return;
+    }
+    const [removed] = store.quickQuoteRecords.splice(index, 1);
+    await store.persistQuickQuotes().catch((err) => console.error("quick quote delete persist failed:", err));
+    res.json({ removed, records: visibleQuickQuotes(req.user!) });
   }));
 
   app.use("/uploads", express.static(uploadsDir));

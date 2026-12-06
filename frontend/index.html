@@ -38830,9 +38830,24 @@ body.platform-mode .workspace-tabs { display:none !important; }
     .qq-sop-en, .qq-sop-zh { margin: 0; line-height: 1.5; }
     .qq-sop-zh { color: var(--muted, #475569); }
 
+    #quick-quote .qq-ledger-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    #quick-quote .qq-lstat {
+      padding: 8px 12px; border-radius: 8px; background: var(--surface-2, #f8fafc); border: 1px solid var(--line, #e2e8f0);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+    }
+    #quick-quote .qq-lstat.highlight { background: var(--brand-tint, #f0fdfa); border-color: var(--brand, #0f766e); }
+    #quick-quote .qq-lstat span { color: var(--muted, #64748b); }
+    #quick-quote .qq-lstat b { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--ink, #0f172a); }
+    #quick-quote .qq-lstat.highlight b { color: var(--brand, #0f766e); }
+    #quick-quote .qq-rel-tag { display: block; margin-top: 2px; font-size: 10.5px; color: var(--brand, #0f766e); font-weight: 600; }
+    #quick-quote .qq-status-select { height: 27px; font-size: 11.5px; padding: 0 6px; border-radius: 6px; font-weight: 600; }
+    #quick-quote .qq-status-select.is-ok { background: #dcfce7; color: #166534; border-color: #86efac; }
+    #quick-quote .qq-status-select.is-brand { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
+    #quick-quote .qq-status-select.is-amber { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+
     @media (max-width: 1220px) {
       #quick-quote .qq-grid { grid-template-columns: 1fr; }
-      #quick-quote .qq-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #quick-quote .qq-kpi-strip, #quick-quote .qq-ledger-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
   <script type="module" src="/src/prototype-api.ts"></script>

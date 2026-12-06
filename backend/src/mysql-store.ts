@@ -138,7 +138,7 @@ import type { LogEntry, OutboundEmailLog, WhatsAppBinding, WhatsAppMessage } fro
 import type { DailyReport, DailyReportComment, InternalMessage } from "./types.js";
 import type { AcquisitionOutcomeFeedback, AgentJob, AgentJobIdempotencyAlias, AiModelConfig, CaseStudy, CommissionCalculation, CommissionExport, CommissionItem, CommissionProduct, CommissionRule, Competitor, Customer, CustomerAcquisitionSourceEvent, CustomerActivity, CustomerIntelligenceSuggestion, CustomerOwnershipEvent, CustomerOwnershipMutationInput, CustomerOwnershipMutationResult, Deal, DealEvent, DealRecommendation, Exam, ExamAssignment, ExamAttempt, ExamQuestion, ExamQuestionLink, ExamSnapshot, ImportExportJob, KnowledgeAsset, Lead, LeadActivity, LeadSourceConfig, LeadSourceEvent, MarketOpportunityBatch, MarketOpportunityCalculationEvent, MarketOpportunitySnapshot, MarketTradeObservation, Memo, MonthlySalesRecord, OcrJob, Peer, PlanTask, PlanTemplate, ProblemItem, ProcurementSignal, ProspectCampaign, ProspectCampaignEvent, ProspectCampaignVersion, ProspectCandidateProcessingState, ProspectExecutionAttempt, ProspectExecutionCheckpoint, ProspectExecutionEvent, ProspectExecutionKernelState, ProspectExecutionLease, ProspectExecutionPage, ProspectExecutionThrottleBucket, ProspectProviderRequestAccountingEvidence, ProspectProviderRequestAttemptBinding, ProspectProviderRequestDispatch, ProspectProviderRequestEvent, ProspectProviderRequestLedger, ProspectRunEvent, ProspectRunQueueChildBinding, ProspectRunQueueParentBinding, ProspectRunShard, ProspectSchedule, ProspectSearchRun, ProspectSourceRawBatch, ProspectSourceRawHit, ProspectSourceRawRecord, ProspectStrategy, ProspectStrategyEvent, ProspectStrategySourcePosition, ProspectStrategySuggestion, ProspectSuperSearchEvent, ProspectSuperSearchMission, ProspectSuperSearchRound, ProspectTouchpoint, ProviderCatalogItem, ProviderConnection, ProviderRequestLog, ProviderResponseCache, QuoteHistoryRecord, Reminder, SalesRecordAudit, SkillResource, Todo, TradeDocument, TradeDocumentImportAnalysis, User, WecomCommandEndpoint, WecomCommandReceipt, WecomMemberBinding, WecomMessage, WebsiteOpportunity } from "./types.js";
 import { normalizeDocumentAssetPlacement, normalizeDocumentLogoPlacements } from "./types.js";
-import type { CompanyProfile, DocumentAssetPlacement, DocumentDefaultProfile, DocumentLetterhead, DocumentSignature, DocumentStamp, Order, OrderEvent, OrderFile, OrderItem, Product, Shipment, ShipmentItem, TeamSystemSettings } from "./types.js";
+import type { CompanyProfile, DocumentAssetPlacement, DocumentDefaultProfile, DocumentLetterhead, DocumentSignature, DocumentStamp, Order, OrderEvent, OrderFile, OrderItem, Product, QuickQuoteLineItem, QuickQuoteRecord, QuickQuoteTeamRules, Shipment, ShipmentItem, TeamSystemSettings } from "./types.js";
 import type { AgentMemoryRecord, AgentMissionCheckpointRecord, AgentRunEventRecord, AgentRunRecord, AgentRunStepRecord, CustomerMaintenanceWatch, OutreachSequence, ProspectOutreachBatch, ProspectOutreachPlan } from "./types.js";
 import type { AgentTriggerEventRecord, AgentTriggerRuleRecord } from "./types.js";
 import type { AgentEvaluationRunRecord, AgentModelCallRecord } from "./types.js";
@@ -764,6 +764,26 @@ export async function createMysqlStore(
           item.ownerId, item.teamId, mysqlDate(item.updatedAt)
         ],
         "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,cost_price,cost_currency,tiers_no_tax,tiers_tax,moq,certifications,owner_id,team_id,updated_at)"
+      );
+      await connection.commit();
+    } catch (err) {
+      await connection.rollback().catch(() => undefined);
+      throw err;
+    } finally {
+      connection.release();
+    }
+  });
+  const quickQuotePersistenceQueue = createSerializedTaskQueue();
+  const persistQuickQuotes = () => quickQuotePersistenceQueue(async () => {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await replaceRows(
+        connection,
+        "quick_quote_records",
+        store.quickQuoteRecords,
+        mapQuickQuoteRecordRow,
+        QUICK_QUOTE_SQL_COLUMNS
       );
       await connection.commit();
     } catch (err) {
@@ -1803,6 +1823,7 @@ export async function createMysqlStore(
           await loadProspectCandidateProcessingStates(pool),
 		    aiModelConfigs: await loadAiModelConfigs(pool),
 		    products: await loadProducts(pool),
+		    quickQuoteRecords: await loadQuickQuoteRecords(pool),
 	    shipments: await loadShipments(pool),
 	    orders: await loadOrders(pool),
 	    orderItems: await loadOrderItems(pool),
@@ -1955,6 +1976,7 @@ export async function createMysqlStore(
 		    whatsappMessages: await loadWhatsAppMessages(pool),
         persist,
         persistProducts,
+        persistQuickQuotes,
         persistShipments,
         persistLogs,
         persistMutation,
@@ -2584,11 +2606,13 @@ async function ensureSchema(pool: mysql.Pool) {
     team_id VARCHAR(64) PRIMARY KEY,
     require_document_excel_approval BOOLEAN NOT NULL DEFAULT FALSE,
     product_categories_json JSON,
+    quick_quote_rules_json JSON,
     ocr_provider_config_encrypted TEXT,
     updated_by VARCHAR(64) DEFAULT '',
     updated_at DATETIME(3) NOT NULL
   )`);
   await ensureColumn(pool, "team_system_settings", "product_categories_json", "JSON");
+  await ensureColumn(pool, "team_system_settings", "quick_quote_rules_json", "JSON");
   await ensureColumn(pool, "team_system_settings", "ocr_provider_config_encrypted", "TEXT");
   await pool.query(`CREATE TABLE IF NOT EXISTS customers (
     id VARCHAR(64) PRIMARY KEY,
@@ -3625,6 +3649,49 @@ async function ensureSchema(pool: mysql.Pool) {
   await ensureColumn(pool, "products", "tiers_tax", "JSON NULL");
   await ensureColumn(pool, "products", "moq", "INT NULL");
   await ensureColumn(pool, "products", "certifications", "VARCHAR(200) NOT NULL DEFAULT ''");
+  await pool.query(`CREATE TABLE IF NOT EXISTS quick_quote_records (
+    id VARCHAR(64) PRIMARY KEY,
+    quote_code VARCHAR(64) NOT NULL DEFAULT '',
+    order_type VARCHAR(16) NOT NULL DEFAULT 'SAMPLE',
+    status VARCHAR(32) NOT NULL DEFAULT 'quoted',
+    source_sample_code VARCHAR(64) NOT NULL DEFAULT '',
+    converted_bulk_code VARCHAR(64) NOT NULL DEFAULT '',
+    customer_id VARCHAR(64) NOT NULL DEFAULT '',
+    lead_id VARCHAR(64) NOT NULL DEFAULT '',
+    company VARCHAR(200) NOT NULL DEFAULT '',
+    contact VARCHAR(120) NOT NULL DEFAULT '',
+    email VARCHAR(160) NOT NULL DEFAULT '',
+    phone VARCHAR(64) NOT NULL DEFAULT '',
+    country_code VARCHAR(32) NOT NULL DEFAULT '',
+    country_name VARCHAR(120) NOT NULL DEFAULT '',
+    dest_detail VARCHAR(200) NOT NULL DEFAULT '',
+    mode_id VARCHAR(24) NOT NULL DEFAULT 'FOB',
+    currency VARCHAR(12) NOT NULL DEFAULT 'USD',
+    fx_rate DECIMAL(14,4) NOT NULL DEFAULT 7.22,
+    margin_pct DECIMAL(8,2) NOT NULL DEFAULT 25,
+    discount_pct DECIMAL(8,2) NOT NULL DEFAULT 0,
+    use_rebate BOOLEAN NOT NULL DEFAULT TRUE,
+    total_qty INT NOT NULL DEFAULT 0,
+    total_gross_kg DECIMAL(14,3) NOT NULL DEFAULT 0,
+    total_cbm DECIMAL(14,4) NOT NULL DEFAULT 0,
+    total_cartons INT NOT NULL DEFAULT 0,
+    quote_total_cur DECIMAL(18,2) NOT NULL DEFAULT 0,
+    quote_total_rmb DECIMAL(18,2) NOT NULL DEFAULT 0,
+    profit_rmb DECIMAL(18,2) NOT NULL DEFAULT 0,
+    margin_real_pct DECIMAL(8,2) NOT NULL DEFAULT 0,
+    items_json JSON,
+    logistics_snapshot_json JSON,
+    quote_text_snapshot MEDIUMTEXT,
+    remark TEXT,
+    owner_id VARCHAR(64) NOT NULL,
+    owner_name VARCHAR(100) NOT NULL DEFAULT '',
+    team_id VARCHAR(64) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    INDEX idx_qq_team_updated(team_id, updated_at),
+    INDEX idx_qq_code(quote_code),
+    INDEX idx_qq_customer(customer_id)
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS shipments (
     id VARCHAR(64) PRIMARY KEY,
     shipment_no VARCHAR(80) NOT NULL DEFAULT '',
@@ -6748,6 +6815,7 @@ async function loadTeamSystemSettings(pool: mysql.Pool): Promise<TeamSystemSetti
     teamId: row.team_id,
     requireDocumentExcelApproval: Boolean(row.require_document_excel_approval),
     productCategories: parseJsonArray(row.product_categories_json),
+    quickQuoteRules: row.quick_quote_rules_json ? parseJsonObject<QuickQuoteTeamRules | undefined>(row.quick_quote_rules_json, undefined) : undefined,
     ocrProviderConfigEncrypted: row.ocr_provider_config_encrypted || "",
     updatedBy: row.updated_by || "",
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at || ""
@@ -7891,6 +7959,95 @@ async function loadProducts(
     certifications: row.certifications || "",
     ownerId: row.owner_id,
     teamId: row.team_id,
+    updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at
+  }));
+}
+
+const QUICK_QUOTE_SQL_COLUMNS = "(id,quote_code,order_type,status,source_sample_code,converted_bulk_code,customer_id,lead_id,company,contact,email,phone,country_code,country_name,dest_detail,mode_id,currency,fx_rate,margin_pct,discount_pct,use_rebate,total_qty,total_gross_kg,total_cbm,total_cartons,quote_total_cur,quote_total_rmb,profit_rmb,margin_real_pct,items_json,logistics_snapshot_json,quote_text_snapshot,remark,owner_id,owner_name,team_id,created_at,updated_at)";
+
+function mapQuickQuoteRecordRow(item: QuickQuoteRecord): unknown[] {
+  return [
+    item.id,
+    item.quoteCode || "",
+    item.orderType || "SAMPLE",
+    item.status || "quoted",
+    item.sourceSampleCode || "",
+    item.convertedBulkCode || "",
+    item.customerId || "",
+    item.leadId || "",
+    item.company || "",
+    item.contact || "",
+    item.email || "",
+    item.phone || "",
+    item.countryCode || "",
+    item.countryName || "",
+    item.destDetail || "",
+    item.modeId || "FOB",
+    item.currency || "USD",
+    Number(item.fxRate || 7.22),
+    Number(item.marginPct || 0),
+    Number(item.discountPct || 0),
+    Boolean(item.useRebate),
+    Math.round(Number(item.totalQty || 0)),
+    Number(item.totalGrossKg || 0),
+    Number(item.totalCbm || 0),
+    Math.round(Number(item.totalCartons || 0)),
+    Number(item.quoteTotalCur || 0),
+    Number(item.quoteTotalRmb || 0),
+    Number(item.profitRmb || 0),
+    Number(item.marginRealPct || 0),
+    JSON.stringify(item.items || []),
+    item.logisticsSnapshot ? JSON.stringify(item.logisticsSnapshot) : null,
+    item.quoteTextSnapshot || "",
+    item.remark || "",
+    item.ownerId,
+    item.ownerName || "",
+    item.teamId,
+    mysqlDate(item.createdAt),
+    mysqlDate(item.updatedAt)
+  ];
+}
+
+async function loadQuickQuoteRecords(pool: mysql.Pool): Promise<QuickQuoteRecord[]> {
+  const storedRows = await rows<Record<string, any>>(pool, "SELECT * FROM quick_quote_records ORDER BY updated_at DESC");
+  return storedRows.map((row) => ({
+    id: row.id,
+    quoteCode: row.quote_code || "",
+    orderType: row.order_type === "BULK" ? "BULK" : "SAMPLE",
+    status: (row.status || "quoted") as QuickQuoteRecord["status"],
+    sourceSampleCode: row.source_sample_code || "",
+    convertedBulkCode: row.converted_bulk_code || "",
+    customerId: row.customer_id || "",
+    leadId: row.lead_id || "",
+    company: row.company || "",
+    contact: row.contact || "",
+    email: row.email || "",
+    phone: row.phone || "",
+    countryCode: row.country_code || "",
+    countryName: row.country_name || "",
+    destDetail: row.dest_detail || "",
+    modeId: row.mode_id || "FOB",
+    currency: row.currency || "USD",
+    fxRate: Number(row.fx_rate ?? 7.22),
+    marginPct: Number(row.margin_pct ?? 25),
+    discountPct: Number(row.discount_pct ?? 0),
+    useRebate: Boolean(row.use_rebate),
+    totalQty: Number(row.total_qty ?? 0),
+    totalGrossKg: Number(row.total_gross_kg ?? 0),
+    totalCbm: Number(row.total_cbm ?? 0),
+    totalCartons: Number(row.total_cartons ?? 0),
+    quoteTotalCur: Number(row.quote_total_cur ?? 0),
+    quoteTotalRmb: Number(row.quote_total_rmb ?? 0),
+    profitRmb: Number(row.profit_rmb ?? 0),
+    marginRealPct: Number(row.margin_real_pct ?? 0),
+    items: parseJsonObject<QuickQuoteLineItem[]>(row.items_json, []),
+    logisticsSnapshot: row.logistics_snapshot_json ? parseJsonObject<Record<string, number>>(row.logistics_snapshot_json, {}) : undefined,
+    quoteTextSnapshot: row.quote_text_snapshot || "",
+    remark: row.remark || "",
+    ownerId: row.owner_id,
+    ownerName: row.owner_name || "",
+    teamId: row.team_id,
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at
   }));
 }
@@ -12594,7 +12751,7 @@ async function persistAll(pool: mysql.Pool, store: CrmStore) {
     await replaceRows(connection, "document_stamps", store.documentStamps, (item) => [item.id, item.teamId, item.name, item.imageUrl, JSON.stringify(normalizeDocumentAssetPlacement(item.placement)), item.isDefault, item.enabled, item.updatedBy, mysqlDate(item.updatedAt)], "(id,team_id,asset_name,image_url,placement_json,is_default,enabled,updated_by,updated_at)");
     await replaceRows(connection, "document_signatures", store.documentSignatures, (item) => [item.id, item.teamId, item.name, item.signerName, item.signerTitle, item.imageUrl, item.isDefault, item.enabled, item.updatedBy, mysqlDate(item.updatedAt)], "(id,team_id,asset_name,signer_name,signer_title,image_url,is_default,enabled,updated_by,updated_at)");
     await replaceRows(connection, "document_default_profiles", store.documentDefaultProfiles, (item) => [item.teamId, item.seller, item.brandMarkText || "", item.sellerAddress, item.sellerContact, item.sellerPhone, item.sellerEmail, item.sellerWebsite, item.sellerTaxNo, item.bankInfo, item.currency, item.incoterm, item.paymentTerm, item.shippingMethod, item.portLoading, item.validityDays, item.notes, item.language, item.templateStyle, item.letterheadId, item.stampId, item.signatureId, item.includeProductImages, item.updatedBy, mysqlDate(item.updatedAt)], "(team_id,seller,brand_mark_text,seller_address,seller_contact,seller_phone,seller_email,seller_website,seller_tax_no,bank_info,currency,incoterm,payment_term,shipping_method,port_loading,validity_days,notes,language,template_style,letterhead_id,stamp_id,signature_id,include_product_images,updated_by,updated_at)");
-    await replaceRows(connection, "team_system_settings", store.teamSystemSettings, (item) => [item.teamId, item.requireDocumentExcelApproval, JSON.stringify(item.productCategories || []), item.ocrProviderConfigEncrypted || "", item.updatedBy, mysqlDate(item.updatedAt)], "(team_id,require_document_excel_approval,product_categories_json,ocr_provider_config_encrypted,updated_by,updated_at)");
+    await replaceRows(connection, "team_system_settings", store.teamSystemSettings, (item) => [item.teamId, item.requireDocumentExcelApproval, JSON.stringify(item.productCategories || []), item.quickQuoteRules ? JSON.stringify(item.quickQuoteRules) : null, item.ocrProviderConfigEncrypted || "", item.updatedBy, mysqlDate(item.updatedAt)], "(team_id,require_document_excel_approval,product_categories_json,quick_quote_rules_json,ocr_provider_config_encrypted,updated_by,updated_at)");
     await replaceRows(connection, "daily_reports", store.dailyReports, (item) => [item.id, item.reportDate, item.completedWork, item.customerProgress, item.results, item.risks, item.nextPlan, item.supportNeeded, item.status, item.ownerId, item.teamId, mysqlDate(item.submittedAt), mysqlDate(item.createdAt), mysqlDate(item.updatedAt)], "(id,report_date,completed_work,customer_progress,results_text,risks_text,next_plan,support_needed,report_status,owner_id,team_id,submitted_at,created_at,updated_at)");
     await replaceRows(connection, "daily_report_comments", store.dailyReportComments, (item) => [item.id, item.reportId, item.parentId || "", item.content, item.authorId, item.teamId, mysqlDate(item.createdAt), mysqlDate(item.updatedAt)], "(id,report_id,parent_id,content,author_id,team_id,created_at,updated_at)");
     await replaceRows(connection, "internal_messages", store.internalMessages, (item) => [item.id, item.threadId, item.senderId, item.recipientId, item.teamId, item.type, item.subject, item.content, item.relatedType, item.relatedId, item.idempotencyKey || null, item.readAt ? mysqlDate(item.readAt) : null, mysqlDate(item.createdAt), mysqlDate(item.updatedAt)], "(id,thread_id,sender_id,recipient_id,team_id,message_type,subject,content,related_type,related_id,idempotency_key,read_at,created_at,updated_at)");
@@ -12639,6 +12796,7 @@ async function persistAll(pool: mysql.Pool, store: CrmStore) {
       await replaceRows(connection, "prospect_strategy_suggestions", store.prospectStrategySuggestions, (item) => [item.id, item.teamId, item.ownerId, item.campaignId, item.campaignVersion || 0, item.strategyId, item.suggestionType, JSON.stringify(item.sampleMetrics || {}), JSON.stringify(item.proposedAdjustments || {}), item.rationale || "", JSON.stringify(item.reasonCodes || []), item.sampleFrom ? mysqlDate(item.sampleFrom) : null, item.sampleTo ? mysqlDate(item.sampleTo) : null, item.payloadHash, item.status, item.reviewedBy || "", item.reviewedAt ? mysqlDate(item.reviewedAt) : null, item.reviewNote || "", mysqlDate(item.createdAt), mysqlDate(item.updatedAt)], "(id,team_id,owner_id,campaign_id,campaign_version,strategy_id,suggestion_type,sample_metrics_json,proposed_adjustments_json,rationale,reason_codes_json,sample_from,sample_to,payload_hash,suggestion_status,reviewed_by,reviewed_at,review_note,created_at,updated_at)");
     await replaceRows(connection, "ai_model_configs", store.aiModelConfigs, (item) => [item.id, item.provider, item.protocol || "openai-compatible", item.name, item.baseUrl, item.model, encryptAiModelApiKey(item, item.apiKey), item.enabled, item.temperature ?? 0.1, item.useLeadFinder ?? true, item.useWebsiteParse ?? true, item.useScoring ?? true, item.useEmailDraft ?? true, item.useExam ?? false, item.lastTestAt ? mysqlDate(item.lastTestAt) : null, item.lastTestStatus || "untested", item.lastTestMessage || "", item.webSearchStatus || "untested", item.webSearchTestAt ? mysqlDate(item.webSearchTestAt) : null, item.webSearchTestMessage || "", item.webSearchCitationCount || 0, item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,provider,protocol,name,base_url,model,api_key,enabled,temperature,use_lead_finder,use_website_parse,use_scoring,use_email_draft,use_exam,last_test_at,last_test_status,last_test_message,web_search_status,web_search_test_at,web_search_test_message,web_search_citation_count,owner_id,team_id,updated_at)");
 	    await replaceRows(connection, "products", store.products, (item) => [item.id, item.nameZh, item.nameEn, item.model, item.category, item.unit, item.price, item.currency, item.hsCode, item.descriptionZh, item.descriptionEn, JSON.stringify(item.tags || []), item.imageUrl, item.sku || "", item.material || "", item.color || "", item.sizeSpec || "", item.netWeight ?? null, item.packWeight ?? null, item.packLength ?? null, item.packWidth ?? null, item.packHeight ?? null, item.unitsPerCarton ?? null, item.costPrice ?? null, item.costCurrency || "CNY", item.tiersNoTax?.length ? JSON.stringify(item.tiersNoTax) : null, item.tiersTax?.length ? JSON.stringify(item.tiersTax) : null, item.moq ?? null, item.certifications || "", item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,cost_price,cost_currency,tiers_no_tax,tiers_tax,moq,certifications,owner_id,team_id,updated_at)");
+	    await replaceRows(connection, "quick_quote_records", store.quickQuoteRecords, mapQuickQuoteRecordRow, QUICK_QUOTE_SQL_COLUMNS);
     await replaceRows(connection, "shipments", store.shipments, (item) => [item.id, item.shipmentNo, item.dealId, item.dealTitle, item.customerName, item.destinationCountry || "", item.destinationPort || "", item.destinationAddress || "", item.courier, item.trackingCode, item.trackingImageUrl, item.status, item.statusSource || "local", item.lastSyncedAt || "", item.syncError || "", JSON.stringify(item.trackingEvents || []), item.shippedAt, item.estimatedArrival, item.note, JSON.stringify(item.items || []), item.orderId || "", item.ownerId, item.teamId, mysqlDate(item.updatedAt)], "(id,shipment_no,deal_id,deal_title,customer_name,destination_country,destination_port,destination_address,courier,tracking_code,tracking_image_url,status,status_source,last_synced_at,sync_error,tracking_events,shipped_at,estimated_arrival,note,items,order_id,owner_id,team_id,updated_at)");
 	    await replaceRows(connection, "orders", store.orders, (item) => [
 	      item.id, item.orderNo, item.companyOrderNo || "", item.dealId || null, item.splitSeq || 1, item.customerId, item.customerName,

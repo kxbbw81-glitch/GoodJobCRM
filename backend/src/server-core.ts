@@ -530,6 +530,12 @@ app.use(["/api/trade-documents", "/api/trade-document-imports", "/api/trade-docu
 app.use(["/api/tools/products", "/api/tools/product-categories"], requireAuth, asyncRoute(async (req, res, next) => {
   await enforceIamTenantPermission(req, res, next, req.method === "GET" ? "product.read" : "product.manage");
 }));
+app.use("/api/tools/quick-quotes", requireAuth, asyncRoute(async (req, res, next) => {
+  await enforceIamTenantPermission(req, res, next, req.method === "GET" ? "document.read" : "document.manage");
+}));
+app.use("/api/tools/quick-quote-rules", requireAuth, asyncRoute(async (req, res, next) => {
+  await enforceIamTenantPermission(req, res, next, req.method === "GET" ? "document.read" : "system.settings.manage");
+}));
 app.use("/api/reminders", requireAuth, asyncRoute(async (req, res, next) => {
   await enforceIamTenantPermission(req, res, next, req.method === "GET" ? "reminder.read" : "reminder.manage");
 }));

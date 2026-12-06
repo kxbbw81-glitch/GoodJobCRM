@@ -189,7 +189,7 @@ import type {
   ProspectIcpPolicySnapshot,
   ProspectSuppressionEvent
 } from "./types.js";
-import type { CompanyProfile, DocumentDefaultProfile, DocumentLetterhead, DocumentSignature, DocumentStamp, LogEntry, Product, Shipment, TeamSystemSettings } from "./types.js";
+import type { CompanyProfile, DocumentDefaultProfile, DocumentLetterhead, DocumentSignature, DocumentStamp, LogEntry, Product, QuickQuoteRecord, Shipment, TeamSystemSettings } from "./types.js";
 import type { IamCapabilitySnapshot } from "./iam/iam-capabilities.js";
 import { buildLegacyCapabilitySnapshot } from "./iam/iam-capabilities.js";
 import type { IamManagementService } from "./iam/iam-management-service.js";
@@ -251,6 +251,7 @@ export interface CrmStore {
   websiteOpportunities: WebsiteOpportunity[];
   aiModelConfigs: AiModelConfig[];
   products: Product[];
+  quickQuoteRecords: QuickQuoteRecord[];
   shipments: Shipment[];
   logs: LogEntry[];
   providerCatalog: ProviderCatalogItem[];
@@ -363,6 +364,7 @@ export interface CrmStore {
   commissionExports: CommissionExport[];
   persist(): Promise<void>;
   persistProducts(): Promise<void>;
+  persistQuickQuotes(): Promise<void>;
   persistShipments(): Promise<void>;
   persistLogs(): Promise<void>;
   persistMutation?<T>(
@@ -498,6 +500,7 @@ export const memoryStore: CrmStore = {
   agentJobIdempotencyAliases,
   agentRuns: [],
   products: [],
+  quickQuoteRecords: [],
   shipments: [],
   orders: [],
   orderItems: [],
@@ -602,6 +605,9 @@ export const memoryStore: CrmStore = {
     // Memory mode intentionally keeps current in-process state only.
   },
   async persistProducts() {
+    // Memory mode intentionally keeps current in-process state only.
+  },
+  async persistQuickQuotes() {
     // Memory mode intentionally keeps current in-process state only.
   },
   async persistShipments() {

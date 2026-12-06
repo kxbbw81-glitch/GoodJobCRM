@@ -2,8 +2,18 @@
  * 外贸快速报价台（Quick Quote）：
  * 原生融入 GoodJob CRM，直连 CRM 产品库、客户/线索库与外贸单证平台（Quotation / PI）。
  */
-import { activateNavView, openModal, state } from "../prototype-api";
-import { type Customer, type Lead, type Product, type TradeDocumentItem } from "./models";
+import { activateNavView, confirmAction, openModal, state } from "../prototype-api";
+import { hasIamCapability, isSystemAdministrator } from "./auth";
+import { refreshAll } from "./dashboard";
+import {
+  type Customer,
+  type Lead,
+  type Product,
+  type QuickQuoteRecord,
+  type QuickQuoteStatus,
+  type QuickQuoteTeamRules,
+  type TradeDocumentItem
+} from "./models";
 import { importFilamentCatalog } from "./products";
 import {
   QQ_COUNTRIES,
@@ -159,6 +169,25 @@ interface ParsedEmailResult {
 const STORAGE_KEY = "gj_quick_quote_state_v1";
 let qqSeqCounter = 1;
 let qqMounted = false;
+let qqLedgerLoaded = false;
+let qqLedgerRecords: QuickQuoteRecord[] = [];
+let qqLedgerSearch = "";
+let qqLedgerTypeFilter: "" | "SAMPLE" | "BULK" = "";
+let qqLedgerStatusFilter: "" | QuickQuoteStatus = "";
+let qqRecordTimeline = true;
+let qqEditingRecordId = "";
+let qqTeamRules: QuickQuoteTeamRules = {
+  freeSampleSpools: 3,
+  sampleRefundBulkSpools: 500,
+  sampleRefundMaxSpools: 10,
+  bulkMoqSpools: 100,
+  oemMoqSpools: 500,
+  minMarginStdPct: 12,
+  minMarginSpecPct: 20,
+  catalogUrl: "https://drive.google.com/drive/folders/3D-Filament-Catalog",
+  customFooterNoteEn: "",
+  customFooterNoteZh: ""
+};
 let lastParsedEmail: ParsedEmailResult | null = null;
 let lastGeneratedQuoteText = "";
 
@@ -168,8 +197,16 @@ function todayCompact(): string {
 
 function generateQuoteCode(orderType: "SAMPLE" | "BULK"): string {
   const prefix = orderType === "SAMPLE" ? "SMP" : "BLK";
+  const today = todayCompact();
+  const pattern = new RegExp(`^${prefix}-${today}-(\\d+)$`, "i");
+  let maxExisting = 0;
+  for (const r of qqLedgerRecords) {
+    const m = r.quoteCode.match(pattern);
+    if (m) maxExisting = Math.max(maxExisting, Number(m[1]) || 0);
+  }
+  qqSeqCounter = Math.max(qqSeqCounter, maxExisting + 1);
   const seq = String(qqSeqCounter++).padStart(3, "0");
-  return `${prefix}-${todayCompact()}-${seq}`;
+  return `${prefix}-${today}-${seq}`;
 }
 
 function defaultQuickQuoteState(): QuickQuoteState {
@@ -1003,17 +1040,23 @@ function buildQuoteOutput(totals: CartTotals, calc: ModeCalcResult, modeObj: Qui
     optNotesZh.push("• 环保认证：主力 PLA/PETG 通过 SGS 欧盟 RoHS 2.0 全项检测（Pass，英文报告可按需提供）。");
   }
   if (pol.terms) {
-    optNotesEn.push("• MOQ & Payment: Neutral bulk MOQ 100 spools (mixed colors) / OEM 500 spools; Sample 100% prepaid, Bulk T/T 30% + 70% before shipment (T/T OUR; PayPal +5%; L/C >$20k–$30k; no OA).");
-    optNotesZh.push("• MOQ 与付款：公版大货 100 卷起（混色）/ OEM 500 卷起；样品 100% 预付，大货 T/T 30% 定金 + 70% 发货前（T/T 买方担费 OUR；PayPal +5%；无 OA）。");
+    optNotesEn.push(`• MOQ & Payment: Neutral bulk MOQ ${qqTeamRules.bulkMoqSpools} spools (mixed colors) / OEM ${qqTeamRules.oemMoqSpools} spools; Sample 100% prepaid, Bulk T/T 30% + 70% before shipment (T/T OUR; PayPal +5%; L/C >$20k–$30k; no OA).`);
+    optNotesZh.push(`• MOQ 与付款：公版大货 ${qqTeamRules.bulkMoqSpools} 卷起（混色）/ OEM ${qqTeamRules.oemMoqSpools} 卷起；样品 100% 预付，大货 T/T 30% 定金 + 70% 发货前（T/T 买方担费 OUR；PayPal +5%；无 OA）。`);
   }
   if (pol.euDirect) {
     optNotesEn.push("• China Factory-Direct: Freshest batches & latest formulations shipped direct from China (no moisture risk from stale warehouse stock).");
     optNotesZh.push("• 中国直发优势：最新批次与升级配方直发，避免海外仓积压受潮，价格更具竞争力。");
   }
+  if (qqTeamRules.catalogUrl) {
+    optNotesEn.push(`• Catalog: ${qqTeamRules.catalogUrl}`);
+    optNotesZh.push(`• 电子目录：${qqTeamRules.catalogUrl}`);
+  }
   if (pol.fiveInfo) {
     optNotesEn.push("• To Proceed: Please confirm materials/qty, diameter (1.75mm), colors, printer model, full shipping address with postal code, phone & EU EORI/VAT No.");
     optNotesZh.push("• 排单/锁价所需：请提供材质数量、线径（默认 1.75mm）、颜色、测试机型、完整收货地址（含邮编）、电话及欧盟 EORI/VAT 号。");
   }
+  if (qqTeamRules.customFooterNoteEn) optNotesEn.push(`• Note: ${qqTeamRules.customFooterNoteEn}`);
+  if (qqTeamRules.customFooterNoteZh) optNotesZh.push(`• 团队补充说明：${qqTeamRules.customFooterNoteZh}`);
 
   const timelineLineEn = pol.timeline
     ? `\n• Est. Timeline: Prep ${isSample ? "3–7 working days" : "7–15 working days (OEM 15–25 days)"} + Transit ${transitEn} (from payment/artwork confirmation)`
@@ -1107,7 +1150,7 @@ function buildQuoteOutput(totals: CartTotals, calc: ModeCalcResult, modeObj: Qui
   if (isSample && !isPelletQuote) {
     const exwCalc = calculateForMode("EXW", totals);
     let subtotalCur = 0;
-    let freeRemaining = pol.sample ? 3 : 0;
+    let freeRemaining = pol.sample ? Math.max(0, qqTeamRules.freeSampleSpools) : 0;
     let freeSpoolsCount = 0;
     let freeCreditCur = 0;
 
@@ -1197,10 +1240,10 @@ ${sampleLinesEn}
 • Sample Subtotal: ${fmtAmt(subtotalCur)}
 • ${freightLabelEn}: ${qqState.modeId === "EXW" ? "TBD / Buyer Collect" : fmtAmt(freightLineCur) + estSuffixEn}
 ${freightBreakdownInline.en}• ${normalLabelEn}: ${fmtAmt(normalTotalCur)}
-• Free Sample Credit (First 3 Spools Free — Standard Materials Only): ${freeSpoolsCount > 0 ? "-" + fmtAmt(freeCreditCur) : fmtAmt(0)}
+• Free Sample Credit (First ${qqTeamRules.freeSampleSpools} Spools Free — Standard Materials Only): ${freeSpoolsCount > 0 ? "-" + fmtAmt(freeCreditCur) : fmtAmt(0)}
 ==================================================
 >> Total Payable (${modeObj.enLabel}): ${fmtAmt(totalPayableCur)}
-* Refund: Paid sample product fees are refunded/credited in full once bulk orders reach 500 spools (up to 10 paid sample spools).${specialtyNoteEn}
+* Refund: Paid sample product fees are refunded/credited in full once bulk orders reach ${qqTeamRules.sampleRefundBulkSpools} spools (up to ${qqTeamRules.sampleRefundMaxSpools} paid sample spools).${specialtyNoteEn}
 ${bulkRefBlockEn}${optBlockEn}
 * Terms: ${pol.terms ? "Prices exclude import duties unless marked DDP." : "T/T bank charges borne by remitter (OUR); PayPal +5% fee; import duties excluded unless marked DDP."}
 * Security Notice: Verify any bank detail change by phone/video call — never remit based on email alone.
@@ -1219,10 +1262,10 @@ ${sampleLinesZh}
 • 样品货值小计：${fmtAmt(subtotalCur)}
 • ${freightLabelZh}：${qqState.modeId === "EXW" ? "待凭邮编核算/到付" : fmtAmt(freightLineCur) + estSuffixZh}
 ${freightBreakdownInline.zh}• 正常总价：${fmtAmt(normalTotalCur)}
-• 新客首测减免（常规前 3 卷免费，特种/工程不含）：${freeSpoolsCount > 0 ? "-" + fmtAmt(freeCreditCur) : fmtAmt(0)}
+• 新客首测减免（常规前 ${qqTeamRules.freeSampleSpools} 卷免费，特种/工程不含）：${freeSpoolsCount > 0 ? "-" + fmtAmt(freeCreditCur) : fmtAmt(0)}
 ==================================================
 >> 本次实付总额：${fmtAmt(totalPayableCur)}
-* 退费政策：后续大货满 500 卷全额退还/抵扣已付样品产品费（最高抵扣上限 10 卷）。${specialtyNoteZh}
+* 退费政策：后续大货满 ${qqTeamRules.sampleRefundBulkSpools} 卷全额退还/抵扣已付样品产品费（最高抵扣上限 ${qqTeamRules.sampleRefundMaxSpools} 卷）。${specialtyNoteZh}
 ${bulkRefBlockZh}${optBlockZh}
 * 安全提示：任何银行账号变更须经电话/视频二次核实，切勿仅凭邮件改账。
 对接人：${sigName}${sigEmail ? ` | 邮箱：${sigEmail}` : ""}`;
@@ -1320,15 +1363,15 @@ ${bulkTierZh}${mbTermsZh}${optBlockZh}
 
   const issues: string[] = [];
   const hasSpec = qqState.cart.some((i) => i.isSpecialty || isSpecialtyMaterial(`${i.name} ${i.enName}`));
-  const floor = hasSpec ? 20 : 12;
+  const floor = hasSpec ? qqTeamRules.minMarginSpecPct : qqTeamRules.minMarginStdPct;
   if (calc.marginRealPct < floor) {
     issues.push(`L3 毛利红线：当前净毛利 ${calc.marginRealPct.toFixed(1)}% 低于${hasSpec ? "特种料" : "常规料"}底线 ${floor}%（须主管审批）`);
   }
   if (totalUsdApprox > 20000) {
     issues.push(`L3 大额红线：整单约 $${Math.round(totalUsdApprox).toLocaleString("en-US")} 超过 $20,000（须管理层/L/C 专项审批）`);
   }
-  if (!isSample && !isPelletQuote && totals.totalQty < 100) {
-    issues.push(`MOQ 提醒：正式大货单当前仅 ${totals.totalQty} 卷，低于公版大货 MOQ 100 卷（建议切为样品单或补足 100 卷）`);
+  if (!isSample && !isPelletQuote && totals.totalQty < qqTeamRules.bulkMoqSpools) {
+    issues.push(`MOQ 提醒：正式大货单当前仅 ${totals.totalQty} 卷，低于公版大货 MOQ ${qqTeamRules.bulkMoqSpools} 卷（建议切为样品单或补足 ${qqTeamRules.bulkMoqSpools} 卷）`);
   }
   if (!isSample && (qqState.modeId === "DDP_AIR" || qqState.modeId === "EXPRESS") && totals.totalGrossKg > 100) {
     issues.push(`物流提醒：大货毛重 ${totals.totalGrossKg.toFixed(0)} kg 走空派/快递运费极高，建议对比 FOB / CIF / DDP 海派`);
@@ -1585,20 +1628,35 @@ function crmPartnerOptionsHtml(): string {
 }
 
 function customerHistoryHintHtml(): string {
+  const parts: string[] = [];
   if (qqState.customer.crmCustomerId) {
     const cid = qqState.customer.crmCustomerId;
     const dealCnt = state.deals.filter((d) => d.customerId === cid).length;
     const docCnt = state.tradeDocuments.filter((d) => d.customerId === cid).length;
-    return `<div class="qq-crm-hint">已关联 CRM 客户档案：当前名下共有 <b>${dealCnt}</b> 个商机、<b>${docCnt}</b> 份正式单证（PI/Quotation）。</div>`;
-  }
-  if (qqState.customer.email) {
+    parts.push(`已关联 CRM 客户档案：名下共有 <b>${dealCnt}</b> 个商机、<b>${docCnt}</b> 份正式单证。`);
+  } else if (qqState.customer.email) {
     const em = qqState.customer.email.toLowerCase();
     const hitLead = state.leads.find((l) => (l.email || "").toLowerCase() === em);
     if (hitLead) {
-      return `<div class="qq-crm-hint">检测到同邮箱 CRM 线索：<b>${escapeHtml(hitLead.company)}</b>（阶段：${escapeHtml(hitLead.stage)}）。</div>`;
+      parts.push(`检测到同邮箱 CRM 线索：<b>${escapeHtml(hitLead.company)}</b>（阶段：${escapeHtml(hitLead.stage)}）。`);
     }
   }
-  return "";
+  const em = qqState.customer.email.trim().toLowerCase();
+  const comp = qqState.customer.company.trim().toLowerCase();
+  const pastQuotes = qqLedgerRecords.filter(
+    (r) =>
+      r.quoteCode !== qqState.quoteCode &&
+      ((qqState.customer.crmCustomerId && r.customerId === qqState.customer.crmCustomerId) ||
+        (em && r.email.toLowerCase() === em) ||
+        (comp && comp.length >= 3 && r.company.toLowerCase() === comp))
+  );
+  if (pastQuotes.length > 0) {
+    const latest = pastQuotes[0];
+    parts.push(
+      `防撞单提示：该客户在台账中已有 <b>${pastQuotes.length}</b> 份历史快速报价（最近：<b>${escapeHtml(latest.quoteCode)}</b> · ${escapeHtml(latest.currency)} ${latest.quoteTotalCur.toFixed(2)}，<a href="#" data-qq-load-inline="${escapeHtml(latest.id)}">点击载入对照</a>）。`
+    );
+  }
+  return parts.length ? `<div class="qq-crm-hint">${parts.join(" ")}</div>` : "";
 }
 
 function refreshComputedPanels() {
@@ -1622,7 +1680,17 @@ function refreshComputedPanels() {
 
   // Customer CRM hint
   const crmHintHost = qs<HTMLElement>("#qqCrmHistoryHint", root);
-  if (crmHintHost) crmHintHost.innerHTML = customerHistoryHintHtml();
+  if (crmHintHost) {
+    crmHintHost.innerHTML = customerHistoryHintHtml();
+    qsa<HTMLAnchorElement>("[data-qq-load-inline]", crmHintHost).forEach((a) => {
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        const id = a.dataset.qqLoadInline || "";
+        const rec = qqLedgerRecords.find((r) => r.id === id);
+        if (rec) loadRecordIntoWorkbench(rec);
+      });
+    });
+  }
 
   // Country Note & City chips
   const cNote = qs<HTMLElement>("#qqCountryNote", root);
@@ -2032,6 +2100,7 @@ export function renderQuickQuote() {
           </div>
           <button type="button" class="btn" id="qqCloneNewClientBtn" title="保留当前产品清单，切换新客户/国家时生成全新报价编号">换客户克隆新单</button>
           <button type="button" class="btn" id="qqConvertBulkBtn" ${qqState.orderType === "SAMPLE" ? "" : "hidden"}>样品转大货单</button>
+          <button type="button" class="btn" id="qqTeamRulesBtn">团队规则设置</button>
           <button type="button" class="btn" id="qqOpenSopBtn">SOP 政策话术库 (32)</button>
         </div>
       </header>
@@ -2292,21 +2361,77 @@ export function renderQuickQuote() {
             <pre class="qq-quote-pre" id="qqQuotePreview"></pre>
 
             <div class="qq-export-actions">
-              <button type="button" class="btn btn-primary" id="qqCopyScriptBtn">复制报价话术（发邮件 / WhatsApp）</button>
+              <button type="button" class="btn btn-primary" id="qqSaveLedgerBtn">保存登记到报价台账 (MySQL)</button>
+              <button type="button" class="btn" id="qqCopyScriptBtn">复制报价话术（发邮件 / WhatsApp）</button>
               <button type="button" class="btn" id="qqToQuotationDocBtn">一键转正式报价单 (Quotation)</button>
               <button type="button" class="btn" id="qqToPiDocBtn">一键转形式发票 (PI)</button>
-              <button type="button" class="btn" id="qqExportCsvBtn">导出 CSV 明细</button>
+              <button type="button" class="btn" id="qqExportCsvBtn">导出当前单 CSV</button>
             </div>
+            <label class="qq-check">
+              <input type="checkbox" id="qqRecordTimelineCheck" ${qqRecordTimeline ? "checked" : ""}>
+              <span>保存报价台账时，自动将该次报价明细同步写入对应 CRM 客户 / 线索的跟进时间线（同单号修改不重复刷屏）</span>
+            </label>
           </section>
         </div>
       </div>
+
+      <!-- 底部全宽：MySQL 持久化报价台账与样品转化追踪看板 -->
+      <section class="qq-card qq-ledger-card">
+        <div class="qq-card-head">
+          <div>
+            <b>6. CRM 报价台账总表 & 样品 → 大货转化追踪（MySQL 持久化 · 团队权限隔离）</b>
+            <small>替代浏览器本地缓存，支持载入历史单、样品一键转大货归因、状态跟踪及全量统一登记表导出</small>
+          </div>
+          <div class="inline-actions">
+            <input type="search" id="qqLedgerSearchInput" value="${escapeHtml(qqLedgerSearch)}" placeholder="搜索单号 / 客户 / 邮箱 / 国家 / 产品..." style="width:220px;height:32px;font-size:12px;">
+            <select id="qqLedgerTypeSelect" style="height:32px;font-size:12px;">
+              <option value="" ${qqLedgerTypeFilter === "" ? "selected" : ""}>全部类型</option>
+              <option value="SAMPLE" ${qqLedgerTypeFilter === "SAMPLE" ? "selected" : ""}>样品单 (SMP)</option>
+              <option value="BULK" ${qqLedgerTypeFilter === "BULK" ? "selected" : ""}>大货单 (BLK)</option>
+            </select>
+            <select id="qqLedgerStatusSelect" style="height:32px;font-size:12px;">
+              <option value="" ${qqLedgerStatusFilter === "" ? "selected" : ""}>全部状态</option>
+              <option value="quoted" ${qqLedgerStatusFilter === "quoted" ? "selected" : ""}>已报价跟进</option>
+              <option value="sample_sent" ${qqLedgerStatusFilter === "sample_sent" ? "selected" : ""}>已寄样</option>
+              <option value="converted_bulk" ${qqLedgerStatusFilter === "converted_bulk" ? "selected" : ""}>已转大货</option>
+              <option value="won" ${qqLedgerStatusFilter === "won" ? "selected" : ""}>已成交</option>
+              <option value="lost" ${qqLedgerStatusFilter === "lost" ? "selected" : ""}>未成单</option>
+            </select>
+            <button type="button" class="btn btn-sm" id="qqExportAllLedgerBtn">导出统一登记总表 (CSV/Excel)</button>
+          </div>
+        </div>
+        <div class="qq-ledger-stats" id="qqLedgerStatsBar"></div>
+        <div class="table-wrap">
+          <table class="qq-table">
+            <thead>
+              <tr>
+                <th>报价编号</th>
+                <th>类型 / 转化关联</th>
+                <th>客户 / 邮箱</th>
+                <th>目的地 / 模式</th>
+                <th>产品摘要</th>
+                <th class="qq-num">数量/毛重</th>
+                <th class="qq-num">报价总额 / 净毛利</th>
+                <th>跟进状态</th>
+                <th>负责人 / 更新时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="qqLedgerBody"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
   `;
 
   renderCatalogPickerArea();
   renderCartRows();
+  renderLedgerSection();
   bindQuickQuoteEvents(root);
   qqMounted = true;
+  if (!qqLedgerLoaded) {
+    void loadQuickQuoteCloudData();
+  }
 }
 
 function bindQuickQuoteEvents(root: HTMLElement) {
@@ -2756,6 +2881,521 @@ function bindQuickQuoteEvents(root: HTMLElement) {
   qs<HTMLButtonElement>("#qqToQuotationDocBtn", root)?.addEventListener("click", () => pushToTradeDocument("QUOTATION"));
   qs<HTMLButtonElement>("#qqToPiDocBtn", root)?.addEventListener("click", () => pushToTradeDocument("PI"));
   qs<HTMLButtonElement>("#qqExportCsvBtn", root)?.addEventListener("click", exportQuoteCsv);
+  qs<HTMLButtonElement>("#qqSaveLedgerBtn", root)?.addEventListener("click", (e) => void saveCurrentQuoteToLedger(e.currentTarget as HTMLButtonElement));
+  qs<HTMLButtonElement>("#qqTeamRulesBtn", root)?.addEventListener("click", openTeamRulesModal);
+  qs<HTMLInputElement>("#qqRecordTimelineCheck", root)?.addEventListener("change", (e) => {
+    qqRecordTimeline = (e.currentTarget as HTMLInputElement).checked;
+  });
+
+  qs<HTMLInputElement>("#qqLedgerSearchInput", root)?.addEventListener("input", (e) => {
+    qqLedgerSearch = (e.currentTarget as HTMLInputElement).value;
+    renderLedgerSection();
+  });
+  qs<HTMLSelectElement>("#qqLedgerTypeSelect", root)?.addEventListener("change", (e) => {
+    qqLedgerTypeFilter = ((e.currentTarget as HTMLSelectElement).value as "" | "SAMPLE" | "BULK") || "";
+    renderLedgerSection();
+  });
+  qs<HTMLSelectElement>("#qqLedgerStatusSelect", root)?.addEventListener("change", (e) => {
+    qqLedgerStatusFilter = ((e.currentTarget as HTMLSelectElement).value as "" | QuickQuoteStatus) || "";
+    renderLedgerSection();
+  });
+  qs<HTMLButtonElement>("#qqExportAllLedgerBtn", root)?.addEventListener("click", exportAllLedgerCsv);
+}
+
+/* ===================== Phase 3：MySQL 报价台账、样品转大货闭环与团队规则配置 ===================== */
+
+const QQ_STATUS_LABELS: Record<QuickQuoteStatus, { label: string; cls: string }> = {
+  quoted: { label: "已报价跟进", cls: "info" },
+  sample_sent: { label: "已寄样测试", cls: "amber" },
+  converted_bulk: { label: "已转大货", cls: "brand" },
+  won: { label: "已成交", cls: "ok" },
+  lost: { label: "未成单", cls: "muted" }
+};
+
+export async function loadQuickQuoteCloudData() {
+  try {
+    const res = await api<{ records: QuickQuoteRecord[]; rules: QuickQuoteTeamRules }>("/api/tools/quick-quotes");
+    qqLedgerRecords = res.records || [];
+    if (res.rules) qqTeamRules = { ...qqTeamRules, ...res.rules };
+    qqLedgerLoaded = true;
+    // 确保新单号不与已入库台账冲突
+    if (!qqEditingRecordId && qqLedgerRecords.some((r) => r.quoteCode.toLowerCase() === qqState.quoteCode.toLowerCase())) {
+      qqState.quoteCode = generateQuoteCode(qqState.orderType);
+    }
+    refreshComputedPanels();
+    renderLedgerSection();
+  } catch {
+    // 未登录或接口暂不可用时静默回退
+  }
+}
+
+async function saveCurrentQuoteToLedger(btn?: HTMLButtonElement) {
+  if (!qqState.cart.length) {
+    toast("请先添加至少 1 款报价产品再保存到台账", "error");
+    return;
+  }
+  const totals = computeCartTotals();
+  const calc = calculateForMode(qqState.modeId, totals);
+  const country = getActiveCountry();
+  const fx = Math.max(0.0001, Number(qqState.fxRate) || getCurrencyMeta().rate);
+  const quoteTotalCur = r2(calc.quoteTotalRmb / fx);
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "保存入库中…";
+  }
+  try {
+    const payload = {
+      id: qqEditingRecordId || undefined,
+      quoteCode: qqState.quoteCode,
+      orderType: qqState.orderType,
+      sourceSampleCode: qqState.sourceSampleCode,
+      customerId: qqState.customer.crmCustomerId,
+      leadId: qqState.customer.crmLeadId,
+      company: qqState.customer.company,
+      contact: qqState.customer.contact,
+      email: qqState.customer.email,
+      phone: qqState.customer.phone,
+      countryCode: qqState.countryCode,
+      countryName: country.name,
+      destDetail: qqState.destDetail,
+      modeId: qqState.modeId,
+      currency: qqState.currency,
+      fxRate: qqState.fxRate,
+      marginPct: qqState.marginPct,
+      discountPct: qqState.discountPct,
+      useRebate: qqState.useRebate,
+      totalQty: totals.totalQty,
+      totalGrossKg: r2(totals.totalGrossKg),
+      totalCbm: Number(totals.totalCbm.toFixed(4)),
+      totalCartons: totals.totalCartons,
+      quoteTotalCur,
+      quoteTotalRmb: r2(calc.quoteTotalRmb),
+      profitRmb: r2(calc.profitRmb),
+      marginRealPct: r2(calc.marginRealPct),
+      items: qqState.cart,
+      logisticsSnapshot: {
+        localFeeRmb: qqState.localFeeRmb,
+        seaRateUsd: qqState.seaRateUsd,
+        ddpSeaRateRmb: qqState.ddpSeaRateRmb,
+        ddpAirRateRmb: qqState.ddpAirRateRmb,
+        expressRateRmb: qqState.expressRateRmb,
+        dutyRatePct: qqState.dutyRatePct
+      },
+      quoteTextSnapshot: lastGeneratedQuoteText,
+      recordTimeline: qqRecordTimeline
+    };
+    const res = await api<{
+      record: QuickQuoteRecord;
+      records: QuickQuoteRecord[];
+      timelineTarget: string;
+      convertedSampleLinked: boolean;
+    }>("/api/tools/quick-quotes", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    qqLedgerRecords = res.records || qqLedgerRecords;
+    qqEditingRecordId = res.record?.id || "";
+    if (res.record?.customerId && !qqState.customer.crmCustomerId) {
+      qqState.customer.crmCustomerId = res.record.customerId;
+    }
+    if (res.record?.leadId && !qqState.customer.crmLeadId) {
+      qqState.customer.crmLeadId = res.record.leadId;
+    }
+    renderLedgerSection();
+    refreshComputedPanels();
+    if (res.timelineTarget && state.user) {
+      void refreshAll(state.user);
+    }
+    const extraBits = [
+      res.timelineTarget ? `已同步写入${res.timelineTarget}跟进记录` : "",
+      res.convertedSampleLinked ? `原样品单 ${qqState.sourceSampleCode} 已自动标记为「已转大货」` : ""
+    ].filter(Boolean);
+    toast(
+      `报价单 ${qqState.quoteCode} 已存入 MySQL 台账${extraBits.length ? `（${extraBits.join("；")}）` : ""}`,
+      "ok"
+    );
+  } catch (err) {
+    toast(err instanceof Error ? err.message : "保存台账失败", "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "保存登记到报价台账 (MySQL)";
+    }
+  }
+}
+
+function loadRecordIntoWorkbench(rec: QuickQuoteRecord, mode: "edit" | "clone" | "to_bulk" = "edit") {
+  qqState.currency = rec.currency || "USD";
+  qqState.fxRate = rec.fxRate || getCurrencyMeta(rec.currency).rate;
+  if (getAllCountries().some((c) => c.code === rec.countryCode)) {
+    applyCountryDefaults(rec.countryCode);
+  } else if (rec.countryName) {
+    createAndSelectCustomCountry(rec.countryName);
+  }
+  if (rec.logisticsSnapshot) {
+    if (rec.logisticsSnapshot.localFeeRmb != null) qqState.localFeeRmb = rec.logisticsSnapshot.localFeeRmb;
+    if (rec.logisticsSnapshot.seaRateUsd != null) qqState.seaRateUsd = rec.logisticsSnapshot.seaRateUsd;
+    if (rec.logisticsSnapshot.ddpSeaRateRmb != null) qqState.ddpSeaRateRmb = rec.logisticsSnapshot.ddpSeaRateRmb;
+    if (rec.logisticsSnapshot.ddpAirRateRmb != null) qqState.ddpAirRateRmb = rec.logisticsSnapshot.ddpAirRateRmb;
+    if (rec.logisticsSnapshot.expressRateRmb != null) qqState.expressRateRmb = rec.logisticsSnapshot.expressRateRmb;
+    if (rec.logisticsSnapshot.dutyRatePct != null) qqState.dutyRatePct = rec.logisticsSnapshot.dutyRatePct;
+  }
+  qqState.marginPct = rec.marginPct;
+  qqState.discountPct = rec.discountPct;
+  qqState.useRebate = rec.useRebate;
+  qqState.cart = (rec.items || []).map((it, idx) => ({ ...it, id: it.id || `qq_ld_${Date.now()}_${idx}` }));
+
+  if (mode === "edit") {
+    qqEditingRecordId = rec.id;
+    qqState.orderType = rec.orderType;
+    qqState.quoteCode = rec.quoteCode;
+    qqState.sourceSampleCode = rec.sourceSampleCode || "";
+    qqState.modeId = (rec.modeId as QuickQuoteModeId) || "FOB";
+    qqState.destDetail = rec.destDetail || "";
+    qqState.customer = {
+      crmCustomerId: rec.customerId || "",
+      crmLeadId: rec.leadId || "",
+      company: rec.company || "",
+      contact: rec.contact || "",
+      email: rec.email || "",
+      phone: rec.phone || ""
+    };
+    renderQuickQuote();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    toast(`已载入报价单 ${rec.quoteCode}，修改后点击保存即可更新原记录`, "ok");
+  } else if (mode === "clone") {
+    qqEditingRecordId = "";
+    qqState.orderType = rec.orderType;
+    qqState.quoteCode = generateQuoteCode(rec.orderType);
+    qqState.sourceSampleCode = "";
+    qqState.modeId = (rec.modeId as QuickQuoteModeId) || "FOB";
+    qqState.destDetail = "";
+    qqState.customer = { crmCustomerId: "", crmLeadId: "", company: "", contact: "", email: "", phone: "" };
+    renderQuickQuote();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    toast(`已克隆产品清单并生成新单号 ${qqState.quoteCode}，请填写新客户与目的地`, "ok");
+  } else if (mode === "to_bulk") {
+    qqEditingRecordId = "";
+    qqState.orderType = "BULK";
+    qqState.sourceSampleCode = rec.quoteCode;
+    qqState.quoteCode = generateQuoteCode("BULK");
+    qqState.modeId = "FOB";
+    qqState.destDetail = rec.destDetail || "";
+    qqState.customer = {
+      crmCustomerId: rec.customerId || "",
+      crmLeadId: rec.leadId || "",
+      company: rec.company || "",
+      contact: rec.contact || "",
+      email: rec.email || "",
+      phone: rec.phone || ""
+    };
+    qqState.cart = qqState.cart.map((it) => ({ ...it, qty: Math.max(qqTeamRules.bulkMoqSpools, it.qty) }));
+    renderQuickQuote();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    toast(`已从样品单 ${rec.quoteCode} 生成大货单 ${qqState.quoteCode}，核对数量后点击保存即可自动归因转化`, "ok");
+  }
+}
+
+function renderLedgerSection() {
+  const root = qs<HTMLElement>("#quick-quote");
+  if (!root) return;
+  const statsBar = qs<HTMLElement>("#qqLedgerStatsBar", root);
+  const tbody = qs<HTMLElement>("#qqLedgerBody", root);
+  if (!tbody || !statsBar) return;
+
+  const totalCount = qqLedgerRecords.length;
+  const sampleRecords = qqLedgerRecords.filter((r) => r.orderType === "SAMPLE");
+  const bulkRecords = qqLedgerRecords.filter((r) => r.orderType === "BULK");
+  const convertedSamples = sampleRecords.filter((r) => r.status === "converted_bulk" || Boolean(r.convertedBulkCode)).length;
+  const convRate = sampleRecords.length > 0 ? ((convertedSamples / sampleRecords.length) * 100).toFixed(1) : "0.0";
+  const wonCount = qqLedgerRecords.filter((r) => r.status === "won").length;
+
+  statsBar.innerHTML = `
+    <div class="qq-lstat"><span>台账总单数</span><b>${totalCount}</b></div>
+    <div class="qq-lstat"><span>样品单 / 大货单</span><b>${sampleRecords.length} / ${bulkRecords.length}</b></div>
+    <div class="qq-lstat highlight"><span>样品 → 大货转化率</span><b>${convRate}% (${convertedSamples}/${sampleRecords.length})</b></div>
+    <div class="qq-lstat"><span>已成交单数</span><b>${wonCount}</b></div>
+  `;
+
+  const kw = qqLedgerSearch.trim().toLowerCase();
+  const filtered = qqLedgerRecords.filter((r) => {
+    if (qqLedgerTypeFilter && r.orderType !== qqLedgerTypeFilter) return false;
+    if (qqLedgerStatusFilter && r.status !== qqLedgerStatusFilter) return false;
+    if (kw) {
+      const hay = `${r.quoteCode} ${r.sourceSampleCode} ${r.convertedBulkCode} ${r.company} ${r.contact} ${r.email} ${r.countryName} ${r.destDetail} ${(r.items || []).map((i) => `${i.name} ${i.enName}`).join(" ")}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-cell">${totalCount === 0 ? "暂无已入库的报价台账记录。核好价后点击上方「保存登记到报价台账 (MySQL)」即可永久留档并同步客户跟进！" : "没有符合当前筛选条件的报价记录"}</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((r) => {
+      const st = QQ_STATUS_LABELS[r.status] || QQ_STATUS_LABELS.quoted;
+      const prodText =
+        (r.items || [])
+          .slice(0, 2)
+          .map((i) => `${i.name}×${i.qty}`)
+          .join("、") + ((r.items || []).length > 2 ? ` 等${r.items.length}款` : "");
+      const relBadge =
+        r.orderType === "SAMPLE" && r.convertedBulkCode
+          ? `<small class="qq-rel-tag">→ 已转 ${escapeHtml(r.convertedBulkCode)}</small>`
+          : r.orderType === "BULK" && r.sourceSampleCode
+            ? `<small class="qq-rel-tag">← 源自 ${escapeHtml(r.sourceSampleCode)}</small>`
+            : "";
+      const dateStr = (r.updatedAt || r.createdAt || "").slice(0, 16).replace("T", " ");
+      return `
+      <tr>
+        <td><b class="pc-mono">${escapeHtml(r.quoteCode)}</b></td>
+        <td>
+          <span class="qq-chip">${r.orderType === "SAMPLE" ? "样品 SMP" : "大货 BLK"}</span>
+          ${relBadge}
+        </td>
+        <td>
+          <b>${escapeHtml(r.company || r.contact || "未填客户")}</b>
+          <small style="display:block;color:var(--muted,#64748b);">${escapeHtml([r.contact, r.email].filter(Boolean).join(" · ") || "—")}</small>
+        </td>
+        <td>
+          <span>${escapeHtml(r.destDetail || r.countryName || r.countryCode)}</span>
+          <small style="display:block;color:var(--muted,#64748b);">${escapeHtml(r.modeId)}</small>
+        </td>
+        <td title="${escapeHtml((r.items || []).map((i) => `${i.name}×${i.qty}`).join(", "))}">${escapeHtml(prodText || "—")}</td>
+        <td class="qq-num">${r.totalQty} 件<small style="display:block;color:var(--muted,#64748b);">${Number(r.totalGrossKg || 0).toFixed(1)} kg</small></td>
+        <td class="qq-num"><b>${escapeHtml(r.currency)} ${Number(r.quoteTotalCur || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><small style="display:block;color:var(--muted,#64748b);">毛利 ${Number(r.marginRealPct || 0).toFixed(1)}%</small></td>
+        <td>
+          <select class="qq-status-select is-${st.cls}" data-qq-status-id="${escapeHtml(r.id)}">
+            ${(Object.keys(QQ_STATUS_LABELS) as QuickQuoteStatus[])
+              .map((k) => `<option value="${k}" ${r.status === k ? "selected" : ""}>${QQ_STATUS_LABELS[k].label}</option>`)
+              .join("")}
+          </select>
+        </td>
+        <td><small>${escapeHtml(r.ownerName || "—")}<br>${escapeHtml(dateStr)}</small></td>
+        <td>
+          <div class="inline-actions" style="gap:4px;flex-wrap:nowrap;">
+            <button type="button" class="btn btn-sm" data-qq-act="edit" data-id="${escapeHtml(r.id)}">载入</button>
+            ${r.orderType === "SAMPLE" ? `<button type="button" class="btn btn-sm primary" data-qq-act="to_bulk" data-id="${escapeHtml(r.id)}">转大货</button>` : ""}
+            <button type="button" class="btn btn-sm" data-qq-act="clone" data-id="${escapeHtml(r.id)}">克隆</button>
+            <button type="button" class="btn btn-sm ghost danger" data-qq-act="del" data-id="${escapeHtml(r.id)}">删</button>
+          </div>
+        </td>
+      </tr>
+    `;
+    })
+    .join("");
+
+  qsa<HTMLSelectElement>("[data-qq-status-id]", tbody).forEach((sel) => {
+    sel.addEventListener("change", async () => {
+      const id = sel.dataset.qqStatusId || "";
+      const nextStatus = sel.value as QuickQuoteStatus;
+      try {
+        const res = await api<{ records: QuickQuoteRecord[] }>(`/api/tools/quick-quotes/${encodeURIComponent(id)}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: nextStatus })
+        });
+        qqLedgerRecords = res.records || qqLedgerRecords;
+        renderLedgerSection();
+        toast(`状态已更新为「${QQ_STATUS_LABELS[nextStatus]?.label || nextStatus}」`, "ok");
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "状态更新失败", "error");
+        renderLedgerSection();
+      }
+    });
+  });
+
+  qsa<HTMLButtonElement>("[data-qq-act]", tbody).forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.id || "";
+      const act = btn.dataset.qqAct || "";
+      const rec = qqLedgerRecords.find((r) => r.id === id);
+      if (!rec) return;
+      if (act === "edit" || act === "clone" || act === "to_bulk") {
+        loadRecordIntoWorkbench(rec, act);
+      } else if (act === "del") {
+        const ok = await confirmAction({
+          title: "删除报价台账记录",
+          message: `确定从 MySQL 台账中删除报价单「${rec.quoteCode}」吗？`,
+          consequences: ["该报价台账记录将被永久移除", "已写入客户时间线的历史跟进不会被删除"],
+          confirmLabel: "确认删除",
+          tone: "danger"
+        });
+        if (!ok) return;
+        try {
+          const res = await api<{ records: QuickQuoteRecord[] }>(`/api/tools/quick-quotes/${encodeURIComponent(id)}`, {
+            method: "DELETE"
+          });
+          qqLedgerRecords = res.records || qqLedgerRecords.filter((x) => x.id !== id);
+          if (qqEditingRecordId === id) qqEditingRecordId = "";
+          renderLedgerSection();
+          toast(`已删除报价单 ${rec.quoteCode}`, "ok");
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "删除失败", "error");
+        }
+      }
+    });
+  });
+}
+
+function exportAllLedgerCsv() {
+  if (!qqLedgerRecords.length) {
+    toast("当前台账暂无记录可导出", "error");
+    return;
+  }
+  const header = [
+    "报价编号",
+    "单据类型",
+    "状态",
+    "关联来源样品单",
+    "已转化大货单",
+    "客户公司",
+    "联系人",
+    "邮箱",
+    "电话",
+    "目的国",
+    "具体城市/邮编",
+    "贸易模式",
+    "币种",
+    "汇率",
+    "总数量",
+    "总毛重(kg)",
+    "总体积(CBM)",
+    "总箱数",
+    "报价总额(外币)",
+    "报价总额(RMB)",
+    "预估毛利(RMB)",
+    "净毛利率(%)",
+    "产品明细汇总",
+    "负责人",
+    "更新时间"
+  ];
+  const rows = qqLedgerRecords.map((r) => [
+    r.quoteCode,
+    r.orderType === "SAMPLE" ? "样品单" : "大货单",
+    QQ_STATUS_LABELS[r.status]?.label || r.status,
+    r.sourceSampleCode,
+    r.convertedBulkCode,
+    r.company,
+    r.contact,
+    r.email,
+    r.phone,
+    r.countryName || r.countryCode,
+    r.destDetail,
+    r.modeId,
+    r.currency,
+    String(r.fxRate),
+    String(r.totalQty),
+    Number(r.totalGrossKg || 0).toFixed(2),
+    Number(r.totalCbm || 0).toFixed(3),
+    String(r.totalCartons),
+    Number(r.quoteTotalCur || 0).toFixed(2),
+    Number(r.quoteTotalRmb || 0).toFixed(2),
+    Number(r.profitRmb || 0).toFixed(2),
+    Number(r.marginRealPct || 0).toFixed(1),
+    (r.items || []).map((i) => `${i.name}(${i.specLabel})×${i.qty}`).join(" / "),
+    r.ownerName,
+    (r.updatedAt || "").replace("T", " ").slice(0, 19)
+  ]);
+  const csv = "\uFEFF" + [header, ...rows].map((row) => row.map((c) => `"${String(c || "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `GoodJob_快速报价统一登记台账_${todayCompact()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast(`已导出全部 ${qqLedgerRecords.length} 条报价登记总表`, "ok");
+}
+
+function openTeamRulesModal() {
+  const canEdit = isSystemAdministrator(state.user) || hasIamCapability("system.settings.manage") || state.user?.role === "manager" || state.user?.role === "admin";
+  const dis = canEdit ? "" : "disabled";
+  openModal(
+    "团队统一快速报价规则配置（全团队共享生效）",
+    `
+    <div class="form-grid">
+      <label class="form-item">
+        <span>常规基础料免费样品卷数</span>
+        <input type="number" id="qqRuleFreeSpools" min="0" max="50" value="${qqTeamRules.freeSampleSpools}" ${dis}>
+      </label>
+      <label class="form-item">
+        <span>大货满多少卷全额退样费</span>
+        <input type="number" id="qqRuleRefundThreshold" min="10" step="50" value="${qqTeamRules.sampleRefundBulkSpools}" ${dis}>
+      </label>
+      <label class="form-item">
+        <span>退样费最高抵扣卷数上限</span>
+        <input type="number" id="qqRuleRefundMax" min="0" max="200" value="${qqTeamRules.sampleRefundMaxSpools}" ${dis}>
+      </label>
+      <label class="form-item">
+        <span>公版大货起订量 MOQ (卷)</span>
+        <input type="number" id="qqRuleBulkMoq" min="1" step="10" value="${qqTeamRules.bulkMoqSpools}" ${dis}>
+      </label>
+      <label class="form-item">
+        <span>OEM 彩盒贴牌起订量 (卷)</span>
+        <input type="number" id="qqRuleOemMoq" min="1" step="50" value="${qqTeamRules.oemMoqSpools}" ${dis}>
+      </label>
+      <label class="form-item">
+        <span>常规料毛利率红线 (%)</span>
+        <input type="number" id="qqRuleMinStd" step="0.5" value="${qqTeamRules.minMarginStdPct}" ${dis}>
+      </label>
+      <label class="form-item">
+        <span>特种/增强料毛利率红线 (%)</span>
+        <input type="number" id="qqRuleMinSpec" step="0.5" value="${qqTeamRules.minMarginSpecPct}" ${dis}>
+      </label>
+      <label class="form-item span-2">
+        <span>最新产品电子目录云盘链接（留空则不自动附加）</span>
+        <input type="url" id="qqRuleCatalogUrl" value="${escapeHtml(qqTeamRules.catalogUrl)}" placeholder="https://drive.google.com/..." ${dis}>
+      </label>
+      <label class="form-item span-2">
+        <span>英文话术统一补充说明（可选）</span>
+        <input type="text" id="qqRuleNoteEn" value="${escapeHtml(qqTeamRules.customFooterNoteEn)}" placeholder="如 All spools vacuum-sealed with desiccant." ${dis}>
+      </label>
+      <label class="form-item span-2">
+        <span>中文话术统一补充说明（可选）</span>
+        <input type="text" id="qqRuleNoteZh" value="${escapeHtml(qqTeamRules.customFooterNoteZh)}" placeholder="如 全部线盘均采用真空铝箔防潮包装。" ${dis}>
+      </label>
+      ${!canEdit ? `<p class="span-2" style="font-size:12px;color:#b45309;margin:0;">当前账号为只读查看权限，如需修改团队统一规则请联系主管或管理员。</p>` : ""}
+    </div>
+    `,
+    canEdit
+      ? `<button class="btn" data-modal-close type="button">取消</button><button class="btn btn-primary" id="qqSaveTeamRulesConfirmBtn" type="button">保存团队规则</button>`
+      : `<button class="btn btn-primary" data-modal-close type="button">关闭</button>`
+  );
+
+  qs<HTMLButtonElement>("#qqSaveTeamRulesConfirmBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "保存中…";
+    try {
+      const nextRules: QuickQuoteTeamRules = {
+        freeSampleSpools: Math.max(0, Math.round(Number(qs<HTMLInputElement>("#qqRuleFreeSpools")?.value) || 0)),
+        sampleRefundBulkSpools: Math.max(10, Math.round(Number(qs<HTMLInputElement>("#qqRuleRefundThreshold")?.value) || 500)),
+        sampleRefundMaxSpools: Math.max(0, Math.round(Number(qs<HTMLInputElement>("#qqRuleRefundMax")?.value) || 10)),
+        bulkMoqSpools: Math.max(1, Math.round(Number(qs<HTMLInputElement>("#qqRuleBulkMoq")?.value) || 100)),
+        oemMoqSpools: Math.max(1, Math.round(Number(qs<HTMLInputElement>("#qqRuleOemMoq")?.value) || 500)),
+        minMarginStdPct: Number(qs<HTMLInputElement>("#qqRuleMinStd")?.value) || 12,
+        minMarginSpecPct: Number(qs<HTMLInputElement>("#qqRuleMinSpec")?.value) || 20,
+        catalogUrl: (qs<HTMLInputElement>("#qqRuleCatalogUrl")?.value || "").trim(),
+        customFooterNoteEn: (qs<HTMLInputElement>("#qqRuleNoteEn")?.value || "").trim(),
+        customFooterNoteZh: (qs<HTMLInputElement>("#qqRuleNoteZh")?.value || "").trim()
+      };
+      const res = await api<{ rules: QuickQuoteTeamRules }>("/api/tools/quick-quote-rules", {
+        method: "PUT",
+        body: JSON.stringify(nextRules)
+      });
+      qqTeamRules = res.rules || nextRules;
+      qs<HTMLElement>("[data-modal-close]")?.click();
+      refreshComputedPanels();
+      toast("团队快速报价规则已保存并全员生效", "ok");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "保存规则失败", "error");
+      btn.disabled = false;
+      btn.textContent = "保存团队规则";
+    }
+  });
 }
 
 export function isQuickQuoteMounted(): boolean {
