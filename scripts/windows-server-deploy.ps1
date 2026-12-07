@@ -7,10 +7,36 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if (Test-Path "C:\Program Files\nodejs") {
+  $env:PATH = "C:\Program Files\nodejs;$env:PATH"
+}
+
 function Write-Log {
   param([string]$Message)
   $ts = Get-Date -Format "HH:mm:ss"
   Write-Host "[$ts] [GoodJob Auto-Deploy] $Message"
+}
+
+function Invoke-External {
+  param(
+    [Parameter(Mandatory = $true)]
+    [scriptblock]$Command,
+    [Parameter(Mandatory = $true)]
+    [string]$Description,
+    [int]$MaxSuccessCode = 0
+  )
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Command
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+  if ($code -gt $MaxSuccessCode -or $code -lt 0) {
+    throw "$Description failed with exit code $code"
+  }
+  $global:LASTEXITCODE = 0
 }
 
 $appDir = Join-Path $ServerRoot "app"
@@ -31,14 +57,17 @@ Push-Location $SourceDir
 try {
   $env:PUPPETEER_SKIP_DOWNLOAD = "true"
 
-  npm install
-  if ($LASTEXITCODE -ne 0) { throw "Root npm install failed with exit code $LASTEXITCODE" }
+  Invoke-External -Description "Root npm install" -Command {
+    & npm.cmd install --no-audit --no-fund
+  }
 
-  npm --prefix whatsapp-plugin install --workspaces=false
-  if ($LASTEXITCODE -ne 0) { throw "whatsapp-plugin npm install failed with exit code $LASTEXITCODE" }
+  Invoke-External -Description "WhatsApp plugin npm install" -Command {
+    & npm.cmd --prefix whatsapp-plugin install --workspaces=false --no-audit --no-fund
+  }
 
-  npm run build
-  if ($LASTEXITCODE -ne 0) { throw "npm run build failed with exit code $LASTEXITCODE" }
+  Invoke-External -Description "Workspace & WhatsApp build" -Command {
+    & npm.cmd run build
+  }
 } finally {
   Pop-Location
 }
@@ -46,8 +75,9 @@ try {
 # 2. Backup MySQL before touching production app directory
 if (Test-Path $manageScript) {
   Write-Log "Step 2/5: Running pre-deploy MySQL backup via manage.ps1..."
-  & powershell -NoProfile -ExecutionPolicy Bypass -File $manageScript -Action backup
-  if ($LASTEXITCODE -ne 0) { throw "Pre-deploy MySQL backup failed; aborting deploy." }
+  Invoke-External -Description "Pre-deploy MySQL backup" -Command {
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $manageScript -Action backup
+  }
 } else {
   Write-Log "Step 2/5: manage.ps1 not found, skipping built-in backup."
 }
@@ -56,37 +86,40 @@ if (Test-Path $manageScript) {
 Write-Log "Step 3/5: Stopping GoodJobCRM and GoodJobWhatsApp (keeping GoodJobMySQL & GoodJobFrpc online)..."
 Stop-Service -Name "GoodJobCRM" -Force -ErrorAction SilentlyContinue
 Stop-Service -Name "GoodJobWhatsApp" -Force -ErrorAction SilentlyContinue
+
+for ($w = 1; $w -le 15; $w++) {
+  $crmSvc = Get-Service -Name "GoodJobCRM" -ErrorAction SilentlyContinue
+  $waSvc = Get-Service -Name "GoodJobWhatsApp" -ErrorAction SilentlyContinue
+  if (($null -eq $crmSvc -or $crmSvc.Status -eq "Stopped") -and ($null -eq $waSvc -or $waSvc.Status -eq "Stopped")) {
+    break
+  }
+  Start-Sleep -Seconds 1
+}
 Start-Sleep -Seconds 2
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
 $backupAppDir = Join-Path $ServerRoot "app.prev.$ts"
+$waDataAppPath = Join-Path $appDir "whatsapp-plugin\.data"
+$waDataSrcPath = Join-Path $SourceDir "whatsapp-plugin\.data"
 $swapped = $false
 
 try {
-  # 4. Snapshot previous app directory and deploy new build
-  Write-Log "Step 4/5: Swapping $appDir (previous version saved to $backupAppDir)..."
+  # 4. Snapshot previous app directory and sync new build in place (avoids Windows folder rename handle locks)
   if (Test-Path $appDir) {
-    Move-Item -Path $appDir -Destination $backupAppDir
+    Write-Log "Step 4/5: Snapshotting current $appDir to $backupAppDir..."
+    New-Item -ItemType Directory -Force -Path $backupAppDir | Out-Null
+    Invoke-External -Description "Snapshot previous app directory" -MaxSuccessCode 7 -Command {
+      & robocopy.exe $appDir $backupAppDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:1
+    }
+  } else {
+    New-Item -ItemType Directory -Force -Path $appDir | Out-Null
   }
-  New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 
-  # Copy built workspace into D:\GoodJobServer\app while excluding VCS and runtime data folders
-  & robocopy $SourceDir $appDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:2 /XD ".git" ".github" "uploads" "backups" "whatsapp-plugin\.data" /XF ".env" ".env.*"
-  if ($LASTEXITCODE -ge 8) {
-    throw "robocopy failed with exit code $LASTEXITCODE"
-  }
-  $global:LASTEXITCODE = 0
-
-  # Preserve whatsapp-plugin/.data if it existed in the previous app folder
-  $oldWaData = Join-Path $backupAppDir "whatsapp-plugin\.data"
-  if (Test-Path $oldWaData) {
-    Write-Log "Preserving whatsapp-plugin\.data from previous release..."
-    $newWaData = Join-Path $appDir "whatsapp-plugin\.data"
-    New-Item -ItemType Directory -Force -Path $newWaData | Out-Null
-    & robocopy $oldWaData $newWaData /E /NFL /NDL /NJH /NJS /NP /R:2 /W:2
-    $global:LASTEXITCODE = 0
-  }
+  Write-Log "Syncing new release into $appDir (preserving runtime data & env files)..."
   $swapped = $true
+  Invoke-External -Description "Sync new build to app directory" -MaxSuccessCode 7 -Command {
+    & robocopy.exe $SourceDir $appDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:2 /XD ".git" ".github" "uploads" "backups" $waDataAppPath $waDataSrcPath /XF ".env" ".env.*"
+  }
 
   # 5. Start services and run health check
   Write-Log "Step 5/5: Starting GoodJobWhatsApp and GoodJobCRM..."
@@ -122,15 +155,13 @@ try {
 } catch {
   Write-Host "[GoodJob Auto-Deploy ERROR] $($_.Exception.Message)" -ForegroundColor Red
   if ($swapped -and (Test-Path $backupAppDir)) {
-    Write-Log "Rolling back to previous release: $backupAppDir"
+    Write-Log "Rolling back from snapshot: $backupAppDir"
     Stop-Service -Name "GoodJobCRM" -Force -ErrorAction SilentlyContinue
     Stop-Service -Name "GoodJobWhatsApp" -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
-    $failedDir = Join-Path $ServerRoot "app.failed.$ts"
-    if (Test-Path $appDir) {
-      Move-Item -Path $appDir -Destination $failedDir -Force
+    Invoke-External -Description "Rollback app directory" -MaxSuccessCode 7 -Command {
+      & robocopy.exe $backupAppDir $appDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:2
     }
-    Move-Item -Path $backupAppDir -Destination $appDir -Force
     Start-Service -Name "GoodJobWhatsApp" -ErrorAction SilentlyContinue
     Start-Service -Name "GoodJobCRM" -ErrorAction SilentlyContinue
     Write-Log "Rollback completed. Previous release is back online."

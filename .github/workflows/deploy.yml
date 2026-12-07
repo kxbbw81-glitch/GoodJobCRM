@@ -43,6 +43,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build, backup MySQL, swap app and healthcheck
-        shell: powershell
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           & "$env:GITHUB_WORKSPACE\scripts\windows-server-deploy.ps1" -SourceDir "$env:GITHUB_WORKSPACE" -ServerRoot "D:\GoodJobServer"
