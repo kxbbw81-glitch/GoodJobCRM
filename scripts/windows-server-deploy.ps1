@@ -99,8 +99,12 @@ Start-Sleep -Seconds 2
 
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
 $backupAppDir = Join-Path $ServerRoot "app.prev.$ts"
+$backendDataAppPath = Join-Path $appDir "backend\.data"
+$backendDataSrcPath = Join-Path $SourceDir "backend\.data"
 $waDataAppPath = Join-Path $appDir "whatsapp-plugin\.data"
 $waDataSrcPath = Join-Path $SourceDir "whatsapp-plugin\.data"
+$gitSrcPath = Join-Path $SourceDir ".git"
+$ghSrcPath = Join-Path $SourceDir ".github"
 $swapped = $false
 
 try {
@@ -115,16 +119,20 @@ try {
     New-Item -ItemType Directory -Force -Path $appDir | Out-Null
   }
 
-  Write-Log "Syncing new release into $appDir (preserving runtime data & env files)..."
+  Write-Log "Syncing new release into $appDir (preserving backend/.data, whatsapp-plugin/.data, runtime data & secrets)..."
   $swapped = $true
   Invoke-External -Description "Sync new build to app directory" -MaxSuccessCode 7 -Command {
-    & robocopy.exe $SourceDir $appDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:2 /XD ".git" ".github" "uploads" "backups" $waDataAppPath $waDataSrcPath /XF ".env" ".env.*"
+    & robocopy.exe $SourceDir $appDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:2 /XD ".data" ".wwebjs_auth" ".wwebjs_cache" "uploads" "backups" $gitSrcPath $ghSrcPath $backendDataAppPath $backendDataSrcPath $waDataAppPath $waDataSrcPath /XF ".env" ".env.local" ".env.production" "deploy-secrets.json"
   }
 
   # 5. Start services and run health check
-  Write-Log "Step 5/5: Starting GoodJobWhatsApp and GoodJobCRM..."
+  Write-Log "Step 5/5: Starting GoodJobWhatsApp, GoodJobCRM and ensuring GoodJobFrpc is online..."
   Start-Service -Name "GoodJobWhatsApp"
   Start-Service -Name "GoodJobCRM"
+  $frpcSvc = Get-Service -Name "GoodJobFrpc" -ErrorAction SilentlyContinue
+  if ($null -ne $frpcSvc -and $frpcSvc.Status -ne "Running") {
+    Start-Service -Name "GoodJobFrpc" -ErrorAction SilentlyContinue
+  }
 
   $healthUrl = "http://127.0.0.1:$BackendPort/api/health"
   Write-Log "Waiting for health check: $healthUrl"
