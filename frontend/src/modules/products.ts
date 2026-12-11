@@ -630,44 +630,45 @@ export async function bulkDeleteProducts() {
 
 export async function importFilamentCatalog(button?: HTMLButtonElement) {
   const confirmed = await confirmAction({
-    title: "导入 3D 打印耗材标准库（68 SKU）",
-    message: "将把 3D 打印通用耗材、SC 工厂阶梯价耗材、色母粒及原色树脂颗粒等 68 个标准外贸产品写入当前团队产品库。",
+    title: "导入 / 同步 3D 打印耗材标准库（v6.6 · 91 SKU）",
+    message: "将同步最新 v6.6 标准库共 91 款产品（含 SC PETG 哑光、PVB、PA6-CF/PA12-CF 分开定价、PPA-CF/PPA-CF20、PA12 高韧性、POK 注塑颗粒及《TDS 物性.xlsx》关联摘要，汇率统一按 7 推算）。",
     consequences: [
-      "已存在相同 SKU 或品名的产品会自动跳过，绝不覆盖你已修改的价格与备注",
-      "同步补充分类、中英文品名、真实毛重（1.31kg/1.34kg）、HS 编码与阶梯成本价"
+      "新增未导入的 SKU，并自动将已有标准 FLM-* 产品的成本价、校准单色 SKU 及 TDS 摘要升级至 v6.6",
+      "您自行创建的非 FLM-* 自定义产品完全不受影响，不会被覆盖"
     ],
-    confirmLabel: "确认导入",
+    confirmLabel: "确认导入 / 同步",
     tone: "normal"
   });
   if (!confirmed) return;
   const targetBtn = button || qs<HTMLButtonElement>("#productImportFilamentButton");
   const idleLabel = targetBtn?.textContent?.trim() || "导入 3D 耗材库";
-  if (targetBtn) setButtonPending(targetBtn, true, idleLabel, "导入中…");
+  if (targetBtn) setButtonPending(targetBtn, true, idleLabel, "同步中…");
   try {
-    const result = await api<{ added: number; skipped: number; total: number; products: Product[]; categories: string[] }>(
+    const result = await api<{ added: number; updated?: number; skipped: number; total: number; products: Product[]; categories: string[] }>(
       "/api/tools/products/import-filament-catalog",
-      { method: "POST" }
+      { method: "POST", body: JSON.stringify({ syncExisting: true }) }
     );
     state.products = result.products || state.products;
     state.productCategories = result.categories || state.productCategories;
     renderProducts();
+    const upd = result.updated || 0;
     toast(
-      result.added > 0
-        ? `已导入 ${result.added} 个 3D 耗材产品${result.skipped ? `（跳过 ${result.skipped} 个已存在）` : ""}`
-        : `标准库 68 个产品均已存在，未重复导入`,
+      result.added > 0 || upd > 0
+        ? `同步完成：新增 ${result.added} 款${upd ? `，校准更新 ${upd} 款` : ""}${result.skipped ? `（已是最新 ${result.skipped} 款）` : ""}`
+        : `标准库 ${result.total} 款产品均已是最新 v6.6 版本`,
       "ok"
     );
     void recordLog({
       level: "success",
       category: "product",
       action: "import_filament_catalog",
-      message: `一键导入 3D 打印耗材标准库：新增 ${result.added} 个，跳过 ${result.skipped} 个`,
-      meta: { added: result.added, skipped: result.skipped, total: result.total }
+      message: `同步 3D 打印耗材标准库 v6.6：新增 ${result.added} 款，更新 ${upd} 款，跳过 ${result.skipped} 款`,
+      meta: { added: result.added, updated: upd, skipped: result.skipped, total: result.total }
     });
   } catch (err) {
     toast(err instanceof Error ? err.message : "导入失败", "error");
   } finally {
-    if (targetBtn) setButtonPending(targetBtn, false, idleLabel, "导入中…");
+    if (targetBtn) setButtonPending(targetBtn, false, idleLabel, "同步中…");
   }
 }
 

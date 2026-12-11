@@ -66,7 +66,7 @@ export const QQ_TRADE_MODES: QuickQuoteTradeMode[] = [
 ];
 
 export const QQ_CURRENCY_META: Record<string, { symbol: string; rate: number; label: string }> = {
-  USD: { symbol: "$", rate: 7.22, label: "USD 美元" },
+  USD: { symbol: "$", rate: 7, label: "USD 美元" },
   EUR: { symbol: "€", rate: 7.82, label: "EUR 欧元" },
   GBP: { symbol: "£", rate: 9.15, label: "GBP 英镑" },
   AUD: { symbol: "A$", rate: 4.72, label: "AUD 澳元" },
@@ -2833,3 +2833,228 @@ export const QQ_SOP_SCRIPTS: QuickQuoteSopScript[] = [
     "en": "[Internal sales positioning guide — tailor value propositions automatically based on whether the buyer is a Print Farm or Brand/Reseller.]"
   }
 ];
+
+/* ===================== TDS 物性关联库 (v6.6) ===================== */
+
+export interface QuickQuoteTdsEntry {
+  sourceName: string;
+  colors: string;
+  params: string;
+  selling: string;
+  apps: string;
+  prosCons: string;
+  printing: string;
+}
+
+export const QQ_TDS_LIBRARY: Record<string, QuickQuoteTdsEntry> = {
+  "sc_pla_basic": {
+    "sourceName": "PLA基础色 24款",
+    "colors": "白色 White / 黑色 Black / 红色 Red / 黄色 Yellow / 蓝色 Blue / 绿色 Green / 橙色 Orange / 棕色 Brown / 紫色 Purple / 粉色 Pink / 灰色 Grey / 肤色 Skin Tone / 湖蓝 Lake Blue / 丛林绿 Jungle Green / 花生棕 Peanut Brown / 柠檬绿 Lemon Green / 青色 Cyan / 仿木 Wood Imitation / 深灰 Dark Grey / 天蓝 Sky Blue / 香芋紫 Taro Purple / 樱花粉 Sakura Pink / 青绿 Turquoise Green / 暖白 Warm White",
+    "params": "材料：标准 PLA\n净重：1kg / 卷 线材直径：1.75mm 密度：1.24g/cm³\n打印温度：200~220℃ 推荐层高 0.1~0.2mm 热床温度：45~60℃ 打印速度：40~70mm/s\n抗拉强度：56MPa 拉伸模量：2700MPa\n弯曲强度：76.7MPa 弯曲模量：2100MPa\n断裂伸长率：4-6%\n缺口 Izod 冲击：38J/m\n热偏转温度：53℃\n硬度 (邵氏 D):81D",
+    "selling": "原生PLA配方，低温成型顺畅，出丝稳定不易堵头。Virgin PLA formula with smooth low-temp printing and stable extrusion.\n色彩饱满均匀，模型表面干净，适合手办、摆件和日常原型。Rich and consistent color, clean model surface for figures, decor and prototypes.\n收缩率低，打印不易翘边开裂，新手和批量打印都好控制。Low shrinkage with less warping or cracking, easy for beginners and batch printing.\n层间结合紧密，细节还原清晰，成品边缘利落。Strong layer adhesion with clear details and crisp edges.",
+    "apps": "手办潮玩、建筑沙盘、工业原型、教学模型、桌面摆件、文创礼品、批量打样件",
+    "prosCons": "优点： 1. 打印门槛极低，低温成型顺畅，出丝稳定不易堵头，新手友好； 2. 收缩率极低，打印不易翘边开裂，大尺寸模型也能稳定成型； 3. 颜色选择丰富，色彩饱满均匀，模型表面干净整洁； 4. 环保可降解，打印时仅轻微甜味，无刺激性异味； 5. 价格亲民，性价比极高，适合批量打样与日常打印。\n缺点： 1. 耐热性差，热变形温度仅53℃，高温环境易软化变形；2. 韧性较弱，抗冲击性一般，受力磕碰易断裂； 3. 长期接触水、酸碱易缓慢降解，不适合户外长期使用；4. 层间结合力一般，受力易分层，无法通过高温退火强化性能。",
+    "printing": "1. 推荐使用0.4mm常规喷嘴，兼容绝大多数FDM打印机，无需封闭腔体即可打印； 2. 冷却风扇全开，提升模型细节还原度与表面质感，减少拉丝现象； 3. 大尺寸模型建议开启裙边或raft，增强首层附着力，降低翘边风险； 4. 受潮后需55℃烘干4-6小时，避免打印起泡、层间虚粘、强度下降； 5. 非功能性模型建议填充率10-20%，兼顾打印效率与成品重量。"
+  },
+  "pla": {
+    "sourceName": "PLA基础色 24款",
+    "colors": "白色 White / 黑色 Black / 红色 Red / 黄色 Yellow / 蓝色 Blue / 绿色 Green / 橙色 Orange / 棕色 Brown / 紫色 Purple / 粉色 Pink / 灰色 Grey / 肤色 Skin Tone / 湖蓝 Lake Blue / 丛林绿 Jungle Green / 花生棕 Peanut Brown / 柠檬绿 Lemon Green / 青色 Cyan / 仿木 Wood Imitation / 深灰 Dark Grey / 天蓝 Sky Blue / 香芋紫 Taro Purple / 樱花粉 Sakura Pink / 青绿 Turquoise Green / 暖白 Warm White",
+    "params": "材料：标准 PLA\n净重：1kg / 卷 线材直径：1.75mm 密度：1.24g/cm³\n打印温度：200~220℃ 推荐层高 0.1~0.2mm 热床温度：45~60℃ 打印速度：40~70mm/s\n抗拉强度：56MPa 拉伸模量：2700MPa\n弯曲强度：76.7MPa 弯曲模量：2100MPa\n断裂伸长率：4-6%\n缺口 Izod 冲击：38J/m\n热偏转温度：53℃\n硬度 (邵氏 D):81D",
+    "selling": "原生PLA配方，低温成型顺畅，出丝稳定不易堵头。Virgin PLA formula with smooth low-temp printing and stable extrusion.\n色彩饱满均匀，模型表面干净，适合手办、摆件和日常原型。Rich and consistent color, clean model surface for figures, decor and prototypes.\n收缩率低，打印不易翘边开裂，新手和批量打印都好控制。Low shrinkage with less warping or cracking, easy for beginners and batch printing.\n层间结合紧密，细节还原清晰，成品边缘利落。Strong layer adhesion with clear details and crisp edges.",
+    "apps": "手办潮玩、建筑沙盘、工业原型、教学模型、桌面摆件、文创礼品、批量打样件",
+    "prosCons": "优点： 1. 打印门槛极低，低温成型顺畅，出丝稳定不易堵头，新手友好； 2. 收缩率极低，打印不易翘边开裂，大尺寸模型也能稳定成型； 3. 颜色选择丰富，色彩饱满均匀，模型表面干净整洁； 4. 环保可降解，打印时仅轻微甜味，无刺激性异味； 5. 价格亲民，性价比极高，适合批量打样与日常打印。\n缺点： 1. 耐热性差，热变形温度仅53℃，高温环境易软化变形；2. 韧性较弱，抗冲击性一般，受力磕碰易断裂； 3. 长期接触水、酸碱易缓慢降解，不适合户外长期使用；4. 层间结合力一般，受力易分层，无法通过高温退火强化性能。",
+    "printing": "1. 推荐使用0.4mm常规喷嘴，兼容绝大多数FDM打印机，无需封闭腔体即可打印； 2. 冷却风扇全开，提升模型细节还原度与表面质感，减少拉丝现象； 3. 大尺寸模型建议开启裙边或raft，增强首层附着力，降低翘边风险； 4. 受潮后需55℃烘干4-6小时，避免打印起泡、层间虚粘、强度下降； 5. 非功能性模型建议填充率10-20%，兼顾打印效率与成品重量。"
+  },
+  "sc_pla_rainbow": {
+    "sourceName": "PLA基础色彩虹 11款",
+    "colors": "彩虹糖果 Rainbow Candy / 马卡龙 Macaron / 春日缤纷 Spring Colorful / 夏日清凉 Summer Cool / 秋日炫彩 Autumn Brilliant / 冬日柔韵 Winter Soft / 蓝白 Blue White / 粉白 Pink White / 蓝白橙 Blue White Orange / 蓝绿 Blue Green / 绿白 Green White",
+    "params": "材料：PLA 彩虹渐变\n净重：1kg / 卷 线材直径：1.75mm 密度：1.24g/cm³\n打印温度：200~230℃ 推荐层高 0.1~0.2mm 热床温度：50~60℃ 打印速度：40~60mm/s\n抗拉强度：52MPa 拉伸模量：2500MPa\n弯曲强度：72MPa 弯曲模量：2000MPa\n断裂伸长率：4~5%\n缺口 Izod 冲击：32J/m\n热偏转温度：53℃\n硬度 (邵氏 D):80D",
+    "selling": "渐变换色自然顺滑，单卷即可打印多色视觉效果。Smooth gradient transition creates multi-color results from one spool.\n色段搭配丰富，适合大件模型、摆件和创意礼品。Rich color combinations for large models, decor and creative gifts.\nPLA基材打印稳定，低翘曲、低收缩，成品不易开裂。Stable PLA base with low warping, low shrinkage and fewer cracks.\n无需换料即可获得连续渐变效果，提升打印效率。Continuous gradient effect without filament changes for easier printing.",
+    "apps": "艺术雕塑、装饰摆件、创意礼品、手办潮玩、建筑模型、影视道具、节日装饰件",
+    "prosCons": "优点： 1. 渐变换色自然顺滑，单卷耗材即可实现多色视觉效果，无需频繁换料，大幅提升打印效率； 2. 色段搭配丰富，覆盖糖果、马卡龙、四季主题等多种风格，适配不同创意设计需求； 3. 标准PLA基材打印稳定，低翘曲、低收缩，成品不易开裂，参数与基础PLA通用； 4. 层间结合紧密，细节还原清晰，渐变过渡无明显色差断层。\n缺点： 1. 耐热性差，热变形温度仅53℃，高温环境易软化变形；2. 韧性较弱，抗冲击性一般，受力易断裂； 3. 渐变效果受模型尺寸、打印速度影响较大，小尺寸模型难以完整呈现整段色阶； 4. 渐变位置不可精准控制，无法定点实现指定颜色切换。",
+    "printing": "1. 推荐打印速度40-60mm/s，速度过慢会导致色段过渡生硬，过快易出现色差不均； 2. 层高建议0.1-0.2mm，可获得更细腻的渐变过渡效果； 3. 大尺寸模型建议关闭自动回缩，减少色段中断与颜色断层； 4. 避免高温环境存放与使用，防止模型变形和色彩褪色； 5. 打印前可先确认色段顺序，提前规划模型尺寸，确保渐变效果符合设计预期。"
+  },
+  "sc_pla_silk_dual": {
+    "sourceName": "PLA+丝绸双色 4款",
+    "colors": "红蓝双色 Red Blue Dual Color / 红金双色 Red Gold Dual Color / 蓝绿双色 Blue Green Dual Color / 绿黄双色 Green Yellow Dual Color",
+    "params": "材料：PLA 丝绸双色\n净重：1kg / 卷 线材直径：1.75mm 密度：1.25g/cm³\n打印温度：210~230℃ 推荐层高 0.1~0.2mm 热床温度：50~60℃ 打印速度：30~50mm/s\n抗拉强度：53MPa 拉伸模量：2500MPa\n弯曲强度：73MPa 弯曲模量：2000MPa\n断裂伸长率：4~5%\n缺口 Izod 冲击：33J/m\n热偏转温度：54℃\n硬度 (邵氏 D):80D",
+    "selling": "丝绸高光质感，打印后表面自带金属般光泽。Silky glossy finish creates a metallic-like surface after printing.\n色彩亮丽，视觉表现强，适合奖杯、装饰件和礼品模型。Bright colors with strong visual impact for trophies, decor and gifts.\n出丝稳定，层纹顺滑，成品无需喷漆也有展示效果。Stable extrusion and smooth layers deliver display-ready prints without painting.\n建议适当降低速度，可获得更均匀的高光表面。A moderate print speed helps achieve a more even glossy surface.",
+    "apps": "艺术雕塑、装饰摆件、创意礼品、手办潮玩、影视道具、双色拼接模型、高端礼品",
+    "prosCons": "优点：1. 丝绸高光+双色并丝效果，单喷头即可实现双色镜面视觉，无需多色打印机，简化打印流程； 2. 双色对比鲜明，过渡自然，金属珠光双色效果独特，适配创意装饰与礼品场景； 3. 出丝稳定流畅，层纹视觉顺滑，成品边缘利落，细节还原清晰； 4. 标准PLA基材，打印参数宽容度高，兼容绝大多数桌面FDM打印机。\n缺点：1. 耐热性一般，热变形温度仅54℃，高温环境易软化变形； 2. 韧性较弱，抗冲击性一般，受力磕碰易断裂； 3. 双色分布随模型截面变化，精细零件颜色分界不清晰，需提前规划打印方向； 4. 价格偏高，仅适合外观展示件，不适合功能性结构零件。",
+    "printing": "1. 推荐打印速度30-50mm/s，速度过慢会导致双色过渡生硬，过快易出现色差与拉丝； 2. 喷嘴温度建议210-230℃，温度过高易拉丝溢料，过低会降低层间结合力； 3. 冷却风扇全开，保证表面快速固化，减少反光不均； 4. 提前规划模型打印方向与截面大小，确保双色分布符合设计预期；5. 模型表面尽量减少支撑，避免拆除后破坏高光双色表面。"
+  },
+  "pla_multi": {
+    "sourceName": "PLA+丝绸双色 4款",
+    "colors": "红蓝双色 Red Blue Dual Color / 红金双色 Red Gold Dual Color / 蓝绿双色 Blue Green Dual Color / 绿黄双色 Green Yellow Dual Color",
+    "params": "材料：PLA 丝绸双色\n净重：1kg / 卷 线材直径：1.75mm 密度：1.25g/cm³\n打印温度：210~230℃ 推荐层高 0.1~0.2mm 热床温度：50~60℃ 打印速度：30~50mm/s\n抗拉强度：53MPa 拉伸模量：2500MPa\n弯曲强度：73MPa 弯曲模量：2000MPa\n断裂伸长率：4~5%\n缺口 Izod 冲击：33J/m\n热偏转温度：54℃\n硬度 (邵氏 D):80D",
+    "selling": "丝绸高光质感，打印后表面自带金属般光泽。Silky glossy finish creates a metallic-like surface after printing.\n色彩亮丽，视觉表现强，适合奖杯、装饰件和礼品模型。Bright colors with strong visual impact for trophies, decor and gifts.\n出丝稳定，层纹顺滑，成品无需喷漆也有展示效果。Stable extrusion and smooth layers deliver display-ready prints without painting.\n建议适当降低速度，可获得更均匀的高光表面。A moderate print speed helps achieve a more even glossy surface.",
+    "apps": "艺术雕塑、装饰摆件、创意礼品、手办潮玩、影视道具、双色拼接模型、高端礼品",
+    "prosCons": "优点：1. 丝绸高光+双色并丝效果，单喷头即可实现双色镜面视觉，无需多色打印机，简化打印流程； 2. 双色对比鲜明，过渡自然，金属珠光双色效果独特，适配创意装饰与礼品场景； 3. 出丝稳定流畅，层纹视觉顺滑，成品边缘利落，细节还原清晰； 4. 标准PLA基材，打印参数宽容度高，兼容绝大多数桌面FDM打印机。\n缺点：1. 耐热性一般，热变形温度仅54℃，高温环境易软化变形； 2. 韧性较弱，抗冲击性一般，受力磕碰易断裂； 3. 双色分布随模型截面变化，精细零件颜色分界不清晰，需提前规划打印方向； 4. 价格偏高，仅适合外观展示件，不适合功能性结构零件。",
+    "printing": "1. 推荐打印速度30-50mm/s，速度过慢会导致双色过渡生硬，过快易出现色差与拉丝； 2. 喷嘴温度建议210-230℃，温度过高易拉丝溢料，过低会降低层间结合力； 3. 冷却风扇全开，保证表面快速固化，减少反光不均； 4. 提前规划模型打印方向与截面大小，确保双色分布符合设计预期；5. 模型表面尽量减少支撑，避免拆除后破坏高光双色表面。"
+  },
+  "sc_pla_wood": {
+    "sourceName": "PLA木质 1款",
+    "colors": "木屑仿木 Wood Composite",
+    "params": "材料：PLA 木质\n净重：1kg / 卷 线材直径：1.75mm 密度：1.30g/cm³\n打印温度：210~230℃ 推荐层高 0.1~0.2mm 热床温度：50~60℃ 打印速度：40~60mm/s\n抗拉强度：48MPa 拉伸模量：2400MPa\n弯曲强度：70MPa 弯曲模量：2200MPa\n断裂伸长率：5~6%\n缺口 Izod 冲击：28J/m\n热偏转温度：55℃\n硬度 (邵氏 D):82D",
+    "selling": "含木质视觉效果，打印件呈现自然仿木纹理。Wood-look finish gives prints a natural timber-like texture.\nPLA基材打印门槛低，适合摆件、模型、灯饰和手作作品。Easy-print PLA base for decor, models, lamps and craft projects.\n表面温润不刺眼，后期可打磨、上色，创作空间更大。Warm surface finish can be sanded or painted for more creative options.\n建议保持稳定温度和中低速度，获得更均匀的仿木效果。Stable temperature and moderate speed help produce a more even wood effect.",
+    "apps": "仿木家具模型、建筑沙盘、复古摆件、工艺雕塑、影视道具、文创礼品、实木效果装饰件",
+    "prosCons": "优点：1. 添加天然木粉填料，打印后表面呈现逼真实木纹理与温润质感，无需后期上色即可达到仿木效果；2. 标准PLA基材，打印稳定低翘曲，成品不易开裂，参数与基础PLA通用，上手门槛低；3. 后期可打磨、雕刻、上木蜡油，二次创作空间大，能实现高度逼真的实木效果；4. 环保无异味，打印过程散发淡木香，适合室内家居装饰件制作。\n缺点：1. 耐热性一般，热变形温度仅55℃，高温环境易软化变形；2. 韧性较弱，抗冲击性一般，受力磕碰易断裂；3. 木粉填料易磨损喷嘴，长期打印建议使用硬化钢喷嘴，且易造成喷嘴积碳堵头；4. 价格高于基础PLA，仅适合仿木外观件，不适合功能性结构零件。",
+    "printing": "1. 推荐使用硬化钢喷嘴，避免木粉长期磨损黄铜喷嘴，定期清理喷嘴防止积碳； 2. 层高建议0.1-0.2mm，木纹呈现更细腻自然； 3. 冷却风扇全开，保证表面固化效果，减少拉丝； 4. 模型壁厚建议≥1.5mm，提升整体韧性，降低断裂风险； 5. 后期可用砂纸逐级打磨，涂抹木蜡油，进一步提升实木质感。"
+  },
+  "pla_cf": {
+    "sourceName": "PLA碳纤 1款",
+    "colors": "黑色 Black",
+    "params": "材料：PLA 碳纤维增强\n净重：1kg / 卷 线材直径：1.75mm 密度：1.25g/cm³\n打印温度：210~230℃ 推荐层高 0.1~0.2mm 热床温度：50~60℃ 打印速度：40~60mm/s\n抗拉强度：72MPa 拉伸模量：5800MPa\n弯曲强度：105MPa 弯曲模量：5200MPa\n断裂伸长率：1.8%\n缺口 Izod 冲击：35J/m\n热偏转温度：62℃\n硬度 (邵氏 D):82D",
+    "selling": "碳纤增强配方，刚性更高，模型更挺括不易变形。Carbon-fiber reinforced formula improves stiffness and dimensional stability.\n哑黑质感专业，适合结构件、无人机配件和工程原型。Professional matte black look for structural parts, drone parts and engineering prototypes.\n低翘曲、尺寸稳定，适合要求强度和外观的打印场景。Low warping and stable dimensions for strength-focused prints.\n建议使用耐磨喷嘴，获得更稳定的长期打印表现。Hardened nozzle is recommended for consistent long-term printing.",
+    "apps": "轻载结构件、支架夹具、建筑模型、汽车模型、航空模型、3D打印机配件、工程原型",
+    "prosCons": "优点：1. 碳纤维增强改性，刚性、强度与抗变形能力远高于标准PLA，可制作轻载功能性零件；2. 表面呈现专业哑黑质感，能有效弱化层纹，外观精致高级；3. 热变形温度62℃，耐热性优于标准PLA，可在轻度高温环境下短期使用；4. 打印稳定低翘曲，尺寸精度高，参数与基础PLA兼容性好，适配绝大多数FDM打印机。\n缺点：1. 碳纤维填料磨损性强，长期打印必须使用硬化钢/红宝石喷嘴，黄铜喷嘴损耗极快；2. 脆性大，断裂伸长率低，抗冲击性差，受力撞击易断裂；3. 价格高于标准PLA，纯外观展示件使用性价比低；4. 吸潮性略高于纯PLA，打印前必须烘干，否则易出现起泡、层间结合力下降。",
+    "printing": "1. 必须使用硬化钢/红宝石喷嘴，避免碳纤维快速磨损黄铜喷嘴；2. 层高建议0.1-0.2mm，兼顾表面细腻度与尺寸精度；3. 打印前需55℃烘干4-6小时，避免受潮打印起泡、层间虚粘；4. 模型壁厚建议≥2mm，提升整体结构强度，降低断裂风险；5. 不建议制作薄壁、细小易断零件，材料脆性大易损坏。"
+  },
+  "sc_pla_cf": {
+    "sourceName": "PLA碳纤 1款",
+    "colors": "黑色 Black",
+    "params": "材料：PLA 碳纤维增强\n净重：1kg / 卷 线材直径：1.75mm 密度：1.25g/cm³\n打印温度：210~230℃ 推荐层高 0.1~0.2mm 热床温度：50~60℃ 打印速度：40~60mm/s\n抗拉强度：72MPa 拉伸模量：5800MPa\n弯曲强度：105MPa 弯曲模量：5200MPa\n断裂伸长率：1.8%\n缺口 Izod 冲击：35J/m\n热偏转温度：62℃\n硬度 (邵氏 D):82D",
+    "selling": "碳纤增强配方，刚性更高，模型更挺括不易变形。Carbon-fiber reinforced formula improves stiffness and dimensional stability.\n哑黑质感专业，适合结构件、无人机配件和工程原型。Professional matte black look for structural parts, drone parts and engineering prototypes.\n低翘曲、尺寸稳定，适合要求强度和外观的打印场景。Low warping and stable dimensions for strength-focused prints.\n建议使用耐磨喷嘴，获得更稳定的长期打印表现。Hardened nozzle is recommended for consistent long-term printing.",
+    "apps": "轻载结构件、支架夹具、建筑模型、汽车模型、航空模型、3D打印机配件、工程原型",
+    "prosCons": "优点：1. 碳纤维增强改性，刚性、强度与抗变形能力远高于标准PLA，可制作轻载功能性零件；2. 表面呈现专业哑黑质感，能有效弱化层纹，外观精致高级；3. 热变形温度62℃，耐热性优于标准PLA，可在轻度高温环境下短期使用；4. 打印稳定低翘曲，尺寸精度高，参数与基础PLA兼容性好，适配绝大多数FDM打印机。\n缺点：1. 碳纤维填料磨损性强，长期打印必须使用硬化钢/红宝石喷嘴，黄铜喷嘴损耗极快；2. 脆性大，断裂伸长率低，抗冲击性差，受力撞击易断裂；3. 价格高于标准PLA，纯外观展示件使用性价比低；4. 吸潮性略高于纯PLA，打印前必须烘干，否则易出现起泡、层间结合力下降。",
+    "printing": "1. 必须使用硬化钢/红宝石喷嘴，避免碳纤维快速磨损黄铜喷嘴；2. 层高建议0.1-0.2mm，兼顾表面细腻度与尺寸精度；3. 打印前需55℃烘干4-6小时，避免受潮打印起泡、层间虚粘；4. 模型壁厚建议≥2mm，提升整体结构强度，降低断裂风险；5. 不建议制作薄壁、细小易断零件，材料脆性大易损坏。"
+  },
+  "sc_petg_dopamine": {
+    "sourceName": "PETG多巴胺 18款",
+    "colors": "珊瑚粉 Coral Pink / 冰蓝 Ice Blue / 晴蓝 Clear Blue / 明黄 Bright Yellow / 藤紫 Wisteria Purple / 薄粉 Pale Pink / 桃粉 Peach Pink / 薄荷梦境 Mint Dream / 蜜桃裸粉 Peach Nude Pink / 青提冰沙 Green Grape Sorbet / 鹅黄 Light Goose Yellow / 奶黄 Cream Yellow / 薄绿 Pale Green / 水蓝 Aqua Blue / 淡紫 Light Purple / 嫩青 Fresh Cyan / 奶绿 Cream Green / 薄紫 Pale Violet",
+    "params": "材料：PETG 多巴胺\n净重：1kg / 卷 线材直径：1.75mm 密度：1.27g/cm³\n打印温度：240~260℃ 推荐层高 0.1~0.2mm 热床温度：70~90℃ 打印速度：40~60mm/s\n抗拉强度：48MPa 拉伸模量：1100MPa\n弯曲强度：53MPa 弯曲模量：1000MPa\n断裂伸长率：80%\n缺口 Izod 冲击：4.5kJ/m\n热偏转温度：60℃\n硬度 (邵氏 D):79D",
+    "selling": "PETG兼具韧性和耐用性，抗冲击表现优于普通PLA。PETG combines toughness and durability with better impact resistance than regular PLA.\n耐温、耐水性更好，适合户外件、工具件和功能模型。Better heat and water resistance for outdoor parts, tools and functional models.\n层间粘合强，成品不易脆裂，结构件更可靠。Strong layer bonding reduces brittle cracking for reliable parts.\n透明和高亮颜色表现好，适合灯罩、收纳件和展示模型。Clear and glossy colors work well for lampshades, storage parts and display prints.",
+    "apps": "ins风软装摆件、文创礼品、潮玩手办、摄影道具、简约装饰件、儿童玩具、礼盒包装配件",
+    "prosCons": "优点：1. 高饱和多巴胺亮色，色彩鲜艳饱满，视觉冲击力强，适配ins风、多巴胺风等多种潮流装饰风格；2. 标准PETG基材，打印稳定低翘曲，成品不易开裂，参数与基础PETG通用；3. 抗冲击性与韧性优异，受力不易断裂，可制作有轻度强度要求的装饰件与玩具；4. 耐水性好，吸水率低，可长期在潮湿环境下使用。\n缺点：1. 耐热性一般，热变形温度64℃，高温环境易软化变形；2. 打印温度高于PLA，对打印机控温能力有一定要求；3. 冷却不足易出现拉丝、积料，对散热能力要求较高；4. 价格高于基础PETG，仅适合外观展示件，不适合高强度功能零件。",
+    "printing": "1. 推荐喷嘴温度240-260℃，热床温度70-90℃，首层温度可提高5-10℃增强附着力；2. 冷却风扇全开，保证表面快速固化，减少拉丝与积料；3. 打印前需65℃烘干3-4小时，避免受潮打印起泡、色彩发花；4. 层高建议0.1-0.2mm，获得细腻表面，保证色彩均匀饱满；5. 避免长期高温暴晒，防止模型变形和色彩褪色。"
+  },
+  "sc_petg_sparkle": {
+    "sourceName": "PETG闪点 3款",
+    "colors": "闪点红 Sparkle Red / 闪点绿 Sparkle Green / 闪点黄 Sparkle Yellow",
+    "params": "材料：PETG 闪点\n净重：1kg / 卷 线材直径：1.75mm 密度：1.30g/cm³\n打印温度：240~260℃ 推荐层高 0.1~0.2mm 热床温度：70~90℃ 打印速度：40~60mm/s\n抗拉强度：45MPa 拉伸模量：1000MPa\n弯曲强度：50MPa 弯曲模量：900MPa\n断裂伸长率：75%\n缺口 Izod 冲击：4kJ/m\n热偏转温度：60℃\n硬度 (邵氏 D):78D",
+    "selling": "闪点颗粒带来细腻亮片效果，成品更有视觉层次。Sparkle particles create a fine glitter effect with extra visual depth.\nPETG基材耐用韧性好，适合装饰件和功能展示件。Durable PETG base is suitable for decorative and functional display parts.\n色彩醒目，灯光下反射效果更明显。Vivid colors show stronger reflective effects under light.\n出丝稳定，兼顾特殊外观和可靠打印表现。Stable extrusion balances special appearance with reliable printing.",
+    "apps": "装饰摆件、艺术雕塑、手办潮玩、影视道具、节日装饰件、创意礼品、星空效果模型",
+    "prosCons": "优点：1. 内含细闪闪点颗粒，打印后呈现星空碎钻效果，灯光照射下折射感强，视觉层次丰富；2. PETG基材耐用韧性好，成品耐摔不易裂，兼顾特殊外观与实用强度；3. 色彩醒目亮眼，暗光与灯光下视觉效果突出，适合节日与创意装饰场景；4. 出丝稳定，打印表现可靠，参数与基础PETG通用。\n缺点：1. 耐热性一般，热变形温度64℃，高温环境易软化变形；2. 闪点颗粒会轻微磨损喷嘴，长期打印建议使用硬化钢喷嘴；3. 对打印速度与温度较敏感，参数不当易出现拉丝、闪点分布不均；4. 价格较高，仅适合创意外观展示件，不适合功能性零件。",
+    "printing": "1. 推荐层高0.1-0.2mm，获得细腻表面，保证闪点分布均匀；2. 冷却风扇全开，保证表面快速固化，减少拉丝与积料；3. 打印前需65℃烘干3-4小时，避免受潮打印起泡；4. 模型表面尽量减少支撑，避免拆除后破坏闪点表面；5. 后期可用软布轻微抛光，进一步提升闪光折射效果。"
+  },
+  "petg_gf": {
+    "sourceName": "PETG玻纤 1款",
+    "colors": "白色 White",
+    "params": "材料：PETG 玻璃纤维增强\n净重：1kg / 卷 线材直径：1.75mm 密度：1.30g/cm³\n打印温度：240~260℃ 推荐层高 0.1~0.2mm 热床温度：70~90℃ 打印速度：40~60mm/s\n抗拉强度：52MPa 拉伸模量：1800MPa\n弯曲强度：82MPa 弯曲模量：1800MPa\n断裂伸长率：10%\n缺口 Izod 冲击：1.2kJ/㎡\n热偏转温度：63℃\n硬度 (邵氏 D):81D",
+    "selling": "玻纤增强PETG提升刚性和耐热表现，结构更稳定。Glass-fiber reinforced PETG improves stiffness and heat resistance.\n白色工程质感，适合外壳、支架、夹具和功能原型。Engineering white finish for shells, brackets, jigs and functional prototypes.\n尺寸稳定，层间结合可靠，适合长期使用件。Stable dimensions and reliable bonding for long-use parts.\n建议充分干燥后打印，获得更平整表面和稳定强度。Dry before printing for a cleaner surface and steadier strength.",
+    "apps": "工程原型、工装夹具、外壳支架、户外功能件、电气配件、轻载结构件",
+    "prosCons": "优点：1. 玻璃纤维增强，刚性、耐热性与尺寸稳定性优于普通PETG，抗蠕变性能好，适合长期受力件；2. 白色工程质感，外观整洁，适合工业外壳、支架等功能性零件；3. 耐化学、耐候性优异，可长期在户外、潮湿环境下使用；4. 成本低于碳纤维增强PETG，性价比更高，适合批量功能件打印。\n缺点：1. 玻纤填料会磨损喷嘴，长期打印建议使用硬化钢喷嘴；2. 韧性下降，脆性增加，抗冲击性弱于纯PETG，受力撞击易断裂；3. 表面层纹更明显，外观质感不如纯PETG细腻；4. 打印温度更高，对设备控温能力要求更高。",
+    "printing": "1. 推荐使用硬化钢喷嘴，避免玻纤磨损黄铜喷嘴；2. 充分烘干后打印，70℃烘干4-6小时，避免起泡与层间虚粘；3. 建议封闭打印环境，减少翘边，保证尺寸稳定；4. 模型壁厚建议≥1.5mm，提升结构强度；5. 可通过退火处理进一步提升零件强度与耐热性。"
+  },
+  "sc_petg_gf": {
+    "sourceName": "PETG玻纤 1款",
+    "colors": "白色 White",
+    "params": "材料：PETG 玻璃纤维增强\n净重：1kg / 卷 线材直径：1.75mm 密度：1.30g/cm³\n打印温度：240~260℃ 推荐层高 0.1~0.2mm 热床温度：70~90℃ 打印速度：40~60mm/s\n抗拉强度：52MPa 拉伸模量：1800MPa\n弯曲强度：82MPa 弯曲模量：1800MPa\n断裂伸长率：10%\n缺口 Izod 冲击：1.2kJ/㎡\n热偏转温度：63℃\n硬度 (邵氏 D):81D",
+    "selling": "玻纤增强PETG提升刚性和耐热表现，结构更稳定。Glass-fiber reinforced PETG improves stiffness and heat resistance.\n白色工程质感，适合外壳、支架、夹具和功能原型。Engineering white finish for shells, brackets, jigs and functional prototypes.\n尺寸稳定，层间结合可靠，适合长期使用件。Stable dimensions and reliable bonding for long-use parts.\n建议充分干燥后打印，获得更平整表面和稳定强度。Dry before printing for a cleaner surface and steadier strength.",
+    "apps": "工程原型、工装夹具、外壳支架、户外功能件、电气配件、轻载结构件",
+    "prosCons": "优点：1. 玻璃纤维增强，刚性、耐热性与尺寸稳定性优于普通PETG，抗蠕变性能好，适合长期受力件；2. 白色工程质感，外观整洁，适合工业外壳、支架等功能性零件；3. 耐化学、耐候性优异，可长期在户外、潮湿环境下使用；4. 成本低于碳纤维增强PETG，性价比更高，适合批量功能件打印。\n缺点：1. 玻纤填料会磨损喷嘴，长期打印建议使用硬化钢喷嘴；2. 韧性下降，脆性增加，抗冲击性弱于纯PETG，受力撞击易断裂；3. 表面层纹更明显，外观质感不如纯PETG细腻；4. 打印温度更高，对设备控温能力要求更高。",
+    "printing": "1. 推荐使用硬化钢喷嘴，避免玻纤磨损黄铜喷嘴；2. 充分烘干后打印，70℃烘干4-6小时，避免起泡与层间虚粘；3. 建议封闭打印环境，减少翘边，保证尺寸稳定；4. 模型壁厚建议≥1.5mm，提升结构强度；5. 可通过退火处理进一步提升零件强度与耐热性。"
+  },
+  "petg_cf": {
+    "sourceName": "PECT-CF(碳纤维增强 PETG)",
+    "colors": "黑色 Black",
+    "params": "材料：PETG-CF\n净重：1kg / 卷 线材直径：1.75mm 密度：1.26g/cm³\n打印温度：240~250℃ 推荐层高 0.1~0.2mm 热床温度：70~80℃ 打印速度：40~80mm/s\n抗拉强度：35MPa 拉伸模量：参考 PETG-CF TDS\n弯曲强度：55MPa 弯曲模量：2700MPa\n断裂伸长率：30%\n缺口 Izod 冲击：20kJ/㎡\n热偏转温度：70℃\n硬度 (邵氏 D):约76D",
+    "selling": "碳纤维增强改性，刚性与尺寸稳定性大幅提升，适配轻载工程结构件。Carbon fiber modified for greatly improved stiffness and dimensional stability, ideal for light-duty engineering structural parts.\n耐水耐化学腐蚀，吸水率低，可长期在潮湿、户外环境下使用。Water and chemical resistant with low water absorption, suitable for long-term use in humid and outdoor environments.\n哑光黑工程外观，层纹低调，兼顾工程性能与外观质感。Professional matte black finish with subtle layer lines, balances engineering performance and aesthetic quality.\n耐热性优于基础 PETG，短期高温工况下不易软化变形。Better heat resistance than basic PETG, resists softening and deformation under short-term high temperature.",
+    "apps": "适用模型：工装夹具、结构支架、装配治具、耐热功能件、尺寸稳定的工程样件。",
+    "prosCons": "优点：1. 碳纤维增强改性，刚性、弯曲模量与尺寸稳定性显著优于普通 PETG，可制作轻载功能结构件；2. 耐水耐化学腐蚀，吸水率低，可长期在潮湿、户外环境下使用；3. 哑光黑专业外观，层纹低调，兼具工程性能与外观质感；4. 耐热性优于基础 PETG，短期高温工况下不易软化变形；5. 层间结合力强，成品耐摔抗裂，韧性表现优于 PLA-CF。\n缺点：1. 碳纤维磨损性极强，必须使用硬化钢 / 红宝石喷嘴，黄铜喷嘴损耗极快；2. 韧性较纯 PETG 下降，脆性增加，抗冲击性能减弱，受力撞击易断裂；3. 吸湿性强，打印前必须充分烘干，否则易出现打印缺陷、强度下降明显；4. 打印温度高于 PLA，对设备控温与散热有一定要求，上手门槛略高；5. 价格高于基础 PETG，纯外观展示件使用性价比低。",
+    "printing": "打印建议：硬化喷嘴；充分烘干；床温70~80℃；承力件增加壁厚并按受力方向摆放；避免普通黄铜喷嘴长时间打印。"
+  },
+  "sc_petg_cf": {
+    "sourceName": "PECT-CF(碳纤维增强 PETG)",
+    "colors": "黑色 Black",
+    "params": "材料：PETG-CF\n净重：1kg / 卷 线材直径：1.75mm 密度：1.26g/cm³\n打印温度：240~250℃ 推荐层高 0.1~0.2mm 热床温度：70~80℃ 打印速度：40~80mm/s\n抗拉强度：35MPa 拉伸模量：参考 PETG-CF TDS\n弯曲强度：55MPa 弯曲模量：2700MPa\n断裂伸长率：30%\n缺口 Izod 冲击：20kJ/㎡\n热偏转温度：70℃\n硬度 (邵氏 D):约76D",
+    "selling": "碳纤维增强改性，刚性与尺寸稳定性大幅提升，适配轻载工程结构件。Carbon fiber modified for greatly improved stiffness and dimensional stability, ideal for light-duty engineering structural parts.\n耐水耐化学腐蚀，吸水率低，可长期在潮湿、户外环境下使用。Water and chemical resistant with low water absorption, suitable for long-term use in humid and outdoor environments.\n哑光黑工程外观，层纹低调，兼顾工程性能与外观质感。Professional matte black finish with subtle layer lines, balances engineering performance and aesthetic quality.\n耐热性优于基础 PETG，短期高温工况下不易软化变形。Better heat resistance than basic PETG, resists softening and deformation under short-term high temperature.",
+    "apps": "适用模型：工装夹具、结构支架、装配治具、耐热功能件、尺寸稳定的工程样件。",
+    "prosCons": "优点：1. 碳纤维增强改性，刚性、弯曲模量与尺寸稳定性显著优于普通 PETG，可制作轻载功能结构件；2. 耐水耐化学腐蚀，吸水率低，可长期在潮湿、户外环境下使用；3. 哑光黑专业外观，层纹低调，兼具工程性能与外观质感；4. 耐热性优于基础 PETG，短期高温工况下不易软化变形；5. 层间结合力强，成品耐摔抗裂，韧性表现优于 PLA-CF。\n缺点：1. 碳纤维磨损性极强，必须使用硬化钢 / 红宝石喷嘴，黄铜喷嘴损耗极快；2. 韧性较纯 PETG 下降，脆性增加，抗冲击性能减弱，受力撞击易断裂；3. 吸湿性强，打印前必须充分烘干，否则易出现打印缺陷、强度下降明显；4. 打印温度高于 PLA，对设备控温与散热有一定要求，上手门槛略高；5. 价格高于基础 PETG，纯外观展示件使用性价比低。",
+    "printing": "打印建议：硬化喷嘴；充分烘干；床温70~80℃；承力件增加壁厚并按受力方向摆放；避免普通黄铜喷嘴长时间打印。"
+  },
+  "abs": {
+    "sourceName": "ABS",
+    "colors": "黑色 Black/白色 White",
+    "params": "材料：ABS\n净重：1kg / 卷 线材直径：1.75mm 密度：1.05g/cm³\n打印温度：240~270℃ 推荐层高 0.1~0.2mm 热床温度：80~100℃ 打印速度：40~80mm/s\n抗拉强度：33MPa 拉伸模量：2200MPa\n弯曲强度：62MPa 弯曲模量：1880MPa\n断裂伸长率：10.5%\n缺口 Izod 冲击：21.5kJ/㎡（缺口）\n热偏转温度：84℃（1.8MPa）\n硬度 (邵氏 D):约76~80D",
+    "selling": "综合力学性能均衡，强度、韧性与抗冲击性兼顾，适配工业级功能零件。Balanced comprehensive mechanical properties, combines strength, toughness and impact resistance for industrial functional parts.\n耐热性优异，热变形温度高，中温环境下可稳定使用不易软化。Excellent heat resistance with high heat deflection temperature, stable for use in medium-temperature environments.\n后处理空间广阔，可打磨、喷漆、电镀、粘接，实现高精度仿真外观。Wide post-processing options: sandable, paintable, electroplatable and bondable for high-precision realistic appearance.\n尺寸稳定性好，收缩率可控，大尺寸模型也能稳定成型。Good dimensional stability with controllable shrinkage, reliable forming for large-format models.",
+    "apps": "适用模型：功能外壳、卡扣、汽车/电器原型、可打磨喷漆零件、需要一定耐热性的结构件。",
+    "prosCons": "优点：1. 综合力学性能优异，强度、韧性、抗冲击性均衡，是工业级 3D 打印的主流工程材料，可制作功能性结构零件；2. 耐热性好，热变形温度高，可在较高温度环境下使用，不易软化变形；3. 后处理空间大，可打磨、喷漆、电镀、粘接，能实现高精度仿真外观效果；4. 尺寸稳定性好，收缩率可控，大尺寸模型也能稳定成型；5. 耐化学性佳，可耐受多数日常化学品与油污环境。\n缺点：1. 打印门槛较高，需要较高的喷嘴与热床温度，对打印机控温与封闭环境要求高；2. 打印时会释放刺激性异味，必须在通风良好的环境下操作；3. 冷却控制不当易出现拉丝、积料、翘边，对散热与环境温度敏感；4. 耐候性一般，长期户外紫外线照射易脆化褪色，不适合长期户外使用；5. 价格高于 PLA，纯外观展示件批量打印成本偏高。",
+    "printing": "打印建议：使用封闭腔体；床温80~100℃并加边缘；关闭或降低风扇；保持通风；大件避免冷风直吹。"
+  },
+  "asa": {
+    "sourceName": "ASA",
+    "colors": "黑色 Black/白色 White",
+    "params": "材料：ASA\n净重：1kg / 卷 线材直径：1.75mm 密度：1.07g/cm³\n打印温度：250~265℃ 推荐层高 0.1~0.2mm 热床温度：90~110℃ 打印速度：40~80mm/s\n抗拉强度：42MPa 拉伸模量：1600MPa\n弯曲强度：64MPa 弯曲模量：2000MPa\n断裂伸长率：3.4%\n缺口 Izod 冲击：12kJ/㎡（缺口）\n热偏转温度：86℃（1.8MPa）\n硬度 (邵氏 D):78D",
+    "selling": "耐候性能极佳，抗紫外线、抗老化，可长期户外阳光直射使用不易脆化。Excellent weather resistance, UV-resistant and anti-aging, suitable for long-term outdoor direct sunlight use.\n力学表现均衡，强度、韧性与抗冲击性兼顾，适合功能性结构零件。Balanced mechanical performance, combines strength, toughness and impact resistance for functional structural parts.\n耐热性突出，高温环境下不易软化变形，适配多种户外工况。Outstanding heat resistance, resists softening and deformation at high temperatures, fits various outdoor applications.\n后处理性能优秀，可打磨、喷漆、电镀，外观表现力强。Excellent post-processing performance, sandable, paintable and electroplatable for strong aesthetic expression.",
+    "apps": "适用模型：户外外壳、车用/园艺/招牌零件、耐候功能件、需要抗 UV 的结构样件。",
+    "prosCons": "优点：1. 耐候性极佳，抗紫外线、抗老化能力远优于 ABS，可长期户外阳光直射使用，不易褪色、不易脆化；2. 综合力学性能优异，强度、韧性、抗冲击性均衡，可制作功能性结构零件；3. 耐热性好，热变形温度高，可在较高温度环境下稳定使用；4. 后处理性能优秀，可打磨、喷漆、电镀，外观表现力强；5. 打印气味低于 ABS，使用体验更友好，耐化学腐蚀能力出色。\n缺点：1. 打印门槛较高，需要高温热床与封闭腔室，对打印机硬件要求高；2. 仍有轻微刺激性气味，需在通风环境下打印；3. 冷却控制不当易出现拉丝、翘边，打印参数调试难度高于 PETG；4. 价格高于 ABS 与 PLA，纯室内外观件使用性价比低；5. 材料韧性略低于同级别 ABS，极端冲击工况下表现稍弱。",
+    "printing": "打印建议：封闭打印并稳定腔温；床温90~110℃；大件加边缘；风扇低速或关闭；打印后缓慢冷却减少开裂。"
+  },
+  "tpu95a": {
+    "sourceName": "TPU95A（PEBA 材质）",
+    "colors": "黑色 Black/白色 White/透明色",
+    "params": "材料：TPU95A\n净重：1kg / 卷 线材直径：1.75mm 密度：1.22g/cm³\n打印温度：220~240℃ 推荐层高 0.12~0.25mm 热床温度：30~50℃ 打印速度：20~40mm/s\n抗拉强度：23.7~27.3MPa 拉伸模量：67MPa\n弯曲强度：4.1MPa 弯曲模量：62.6MPa\n断裂伸长率：>560%\n缺口 Izod 冲击：36kJ/㎡（缺口）\n热偏转温度：不适合长期高于116℃环境\n硬度 (邵氏 D):48D / 95~96A",
+    "selling": "高弹高韧性能优异，断裂伸长率高，拉伸回弹好且永久变形小。Excellent high elasticity and toughness with high elongation at break, good rebound and low permanent deformation.\n耐磨抗冲击表现出色，可承受反复弯折拉伸，使用寿命长。Outstanding wear resistance and impact resistance, withstands repeated bending and stretching for long service life.\n耐热性优于普通 TPU，较高温度环境下仍可保持弹性性能。Better heat resistance than ordinary TPU, maintains elastic performance at relatively high temperatures.\n打印门槛适中，无需超高温热床，兼容绝大多数桌面 FDM 打印机。Moderate printing threshold, no ultra-high temperature bed required, compatible with most desktop FDM printers.",
+    "apps": "适用模型：手机壳、护套、脚垫、密封圈、缓冲垫、软铰链、握把、防滑件。",
+    "prosCons": "优点：1. 高弹高韧，断裂伸长率优异，拉伸回弹性能好，永久变形小，适合制作柔性弹性零件；2. 抗冲击、耐磨性能优秀，可承受反复弯折拉伸，使用寿命长；3. 热变形温度优于普通 TPU，可在较高温度环境下保持弹性使用；4. 打印门槛适中，无需超高温热床，兼容绝大多数桌面 FDM 打印机；5. 耐油性、耐水性好，可长期在潮湿、油污环境下稳定使用；6. 回弹性佳，反复弯折不易发白开裂，耐疲劳性能突出。\n缺点：1. 刚性差，强度低，完全不适合制作承重、高强度结构件；2. 材料柔软，挤出阻力大，打印速度慢，过快易出现拉丝、堵头；3. 对回抽参数敏感，调试不当易出现拉丝、积料，打印效率偏低；4. 价格高于 PLA，纯外观展示件打印成本偏高；5. 吸潮性略高于硬质耗材，受潮后易出现打印缺陷。",
+    "printing": "打印建议：优先直驱挤出；降低速度和回抽；打印前烘干；首层慢速；避免过紧的耗材路径和过大回抽。"
+  },
+  "peba": {
+    "sourceName": "PEBA86A(尼龙弹性体)",
+    "colors": "透明色",
+    "params": "材料：PEBA86A\n净重：1kg / 卷 线材直径：1.75mm 密度：约1.00g/cm³\n打印温度：230~260℃ 推荐层高 0.12~0.25mm 热床温度：60~100℃ 打印速度：30~80mm/s\n抗拉强度：约28MPa 拉伸模量：低模量弹性体\n弯曲强度：约5MPa 弯曲模量：约80MPa\n断裂伸长率：约905%\n缺口 Izod 冲击：不断裂/高回弹\n热偏转温度：Vicat 91.5℃\n硬度 (邵氏 D):约85~86A",
+    "selling": "超高弹性耐疲劳，断裂伸长率达 600%，回弹性能远超普通 TPU。Ultra-high elasticity and fatigue resistance with 600% elongation at break, rebound performance far exceeds ordinary TPU.\n轻量化优势突出，密度低重量轻，适配运动器材与穿戴产品。Outstanding lightweight advantage with low density, suitable for sports equipment and wearable products.\n耐低温性能优异，低温环境下不变硬变脆，适配户外低温工况。Excellent low-temperature resistance, does not harden or become brittle in cold environments, fits outdoor low-temperature conditions.\n耐油耐水性能好，可长期在潮湿、油污环境下稳定使用。Good oil and water resistance, stable for long-term use in humid and oily environments.",
+    "apps": "运动器材、护具、弹性缓冲件、密封垫圈、关节软连接、穿戴设备、柔性零件",
+    "prosCons": "优点：1. 弹性极强，断裂伸长率可达600%，拉伸模量低，弯折、回弹性能远超普通TPU，反复弯折不发白、不易开裂；2. 轻量化，密度仅1.01g/cm³，比TPU、ABS更轻，3D打印做轻量化运动件优势明显；3. 耐低温、抗冲击，低温环境下不会变硬脆，缺口冲击性能优秀，适合户外、低温工况零件；4. 耐油性、耐水性好，可长期在潮湿、油污环境下使用；5. 打印稳定，低翘曲、低收缩，参数与TPU通用，兼容绝大多数FDM打印机。\n缺点：1. 刚性差，强度低，不适合制作承重、高强度结构件；2. 耐热性一般，高温环境易软化变形，无法在高温环境下使用；3. 吸潮性略高于TPU，打印前需烘干，避免打印起泡；4. 价格高于TPU和PLA，不适合纯外观展示件的批量打印。",
+    "printing": "1. 推荐打印速度30-50mm/s，速度过快易出现拉丝、积料，过慢易出现堵头；2. 喷嘴温度建议220-250℃，温度过高易出现拉丝，过低会导致挤出不畅；3. 热床温度50-70℃，增强首层附着力，减少翘边；4. 冷却风扇全开，保证表面固化效果，减少拉丝；5. 打印前需60℃烘干3-4小时，避免受潮打印起泡、层间虚粘；6. 模型壁厚建议≥1mm，提升整体强度，减少断裂风险；7. 避免制作承重、高强度结构件，刚性不足易变形。"
+  },
+  "ppa_cf": {
+    "sourceName": "PPA-CF 高温尼龙碳纤 (ISO 实测)",
+    "colors": "黑色 (Black)",
+    "params": "材料：PPA-CF 高温尼龙碳纤维\n净重：1kg / 卷  线材直径：1.75mm  ISO 密度：1.26 g/cm³\n热变形温度 (HDT, 0.45MPa)：217℃\n拉伸强度：X-Y 134 MPa / Z 36 MPa（拉伸模量 14,300 / 2,670 MPa）\n断裂伸长率：X-Y 1.3% / Z 1.7%\n弯曲强度：X-Y 207 MPa / Z 59 MPa（弯曲模量 13,230 / 2,482 MPa）\n简支梁冲击强度：缺口 7.7 / 1.7 kJ/m² ｜ 无缺口 24.8 / 7.0 kJ/m²",
+    "selling": "超高刚性与耐热性能（HDT 217℃），吸湿率显著低于普通 PA6-CF，尺寸稳定性优异，媲美轻金属结构件替代。",
+    "apps": "汽车发动机舱支架、无人机高刚性机臂、工业治具夹具、耐高温结构连接件。",
+    "prosCons": "优点：耐热超 215℃、模量超 14GPa、低吸湿低翘曲；注意点：刚性极高因此须顺直低阻力 PTFE 送料防弯折，且必须使用硬化钢喷嘴。",
+    "printing": "湿度 <15% 密封存放，打印前 100–120℃ 烘干 6–8h；须配 ≥0.4mm 硬化钢/碳化钨/红宝石喷嘴 + 硬化钢挤出齿轮；建议主动腔温 60℃（大件 70–80℃）关门打印；可选 100–120℃ 退火 4–6h 随炉冷却。"
+  },
+  "ppa_cf20": {
+    "sourceName": "PPA-CF20 增强碳纤维 (20% CF 实测)",
+    "colors": "黑色 (Black) · 盒规 21×21×7cm (0.003087 CBM)",
+    "params": "材料：PPA-CF20 (20% 碳纤维增强高温尼龙)\n净重：1,000g / 卷  线材直径：1.75mm  密度：1.19 g/cm³\n热变形温度 (HDT)：230℃\n抗拉强度：185 MPa ｜ 弯曲强度：250 MPa\n断裂伸长率：2% ｜ 缺口冲击强度：12 kJ/m²\n打印温度：280–310℃ ｜ 热床温度：100–120℃ ｜ 参考速度：100 mm/s（层高 0.2mm）",
+    "selling": "20% 高比例碳纤增强，抗拉 185MPa / 弯曲 250MPa / HDT 230℃ 旗舰级工业力学表现，满足严苛终端承力部件需求。",
+    "apps": "高载荷工业齿轮底座、航空航天轻量化结构件、高温流体阀体支架、赛车与机器人承力件。",
+    "prosCons": "优点：力学强度与耐温处于 FDM 尼龙碳纤顶端梯队；注意点：需 280–310℃ 高温喷嘴与充分烘干。",
+    "printing": "打印前 110–120℃ 烘干 8–12h；喷嘴 280–310℃（≥0.4mm 硬化钢喷嘴），热床 100–120℃，封箱保温打印。"
+  }
+};
+
+export function findTdsForProduct(sku?: string, nameZh?: string, nameEn?: string): QuickQuoteTdsEntry | null {
+  if (sku) {
+    const cleanKey = sku.trim().replace(/^FLM-/i, "").toLowerCase().replace(/-/g, "_");
+    if (QQ_TDS_LIBRARY[cleanKey]) return QQ_TDS_LIBRARY[cleanKey];
+  }
+  const text = `${nameZh || ""} ${nameEn || ""}`.toLowerCase();
+  if (!text.trim()) return null;
+  const rules: Array<[RegExp, string]> = [
+    [/ppa[\s-]?cf20/, "ppa_cf20"],
+    [/ppa[\s-]?cf/, "ppa_cf"],
+    [/pla.*彩虹|pla.*rainbow/, "sc_pla_rainbow"],
+    [/丝绸双色|三色丝绸|dual.*silk|tri.*silk/, "sc_pla_silk_dual"],
+    [/pla.*木|pla.*wood/, "pla_wood" in QQ_TDS_LIBRARY ? "pla_wood" : "sc_pla_wood"],
+    [/pla[\s-]?cf|pla.*碳纤/, "pla_cf"],
+    [/petg.*多巴胺|petg.*dopamine/, "sc_petg_dopamine"],
+    [/petg.*闪点|petg.*sparkle|glitter/, "sc_petg_sparkle"],
+    [/petg[\s-]?gf|petg.*玻纤/, "petg_gf"],
+    [/petg[\s-]?cf|petg.*碳纤/, "petg_cf"],
+    [/tpu\s*95a|\btpu\b/, "tpu95a"],
+    [/\bpeba\b/, "peba"],
+    [/\basa\b(?!.*[cg]f)/, "asa"],
+    [/\babs\b(?!.*(cf|gf|esd|fr))/, "abs"],
+    [/sc\s*pla\s*基础|\bstandard\s*pla\b|pla\s*标准款/, "pla"]
+  ];
+  for (const [rx, key] of rules) {
+    if (rx.test(text) && QQ_TDS_LIBRARY[key]) return QQ_TDS_LIBRARY[key];
+  }
+  return null;
+}

@@ -893,27 +893,87 @@ export function registerToolsRoutes(app: Express) {
     const store = getStore();
     const teamId = req.user!.teamId;
     const ownerId = req.user!.id;
+    const syncExisting = req.body?.syncExisting !== false;
     const now = new Date().toISOString();
-    const existingKeys = new Set(
-      store.products
-        .filter((item) => item.teamId === teamId)
-        .flatMap((item) => [
-          item.sku ? item.sku.trim().toLowerCase() : "",
-          item.nameZh ? item.nameZh.trim().toLowerCase() : ""
-        ])
-        .filter(Boolean)
-    );
+
+    const teamProducts = store.products.filter((item) => item.teamId === teamId);
+    const bySku = new Map<string, Product>();
+    const byName = new Map<string, Product>();
+    for (const item of teamProducts) {
+      if (item.sku?.trim()) bySku.set(item.sku.trim().toLowerCase(), item);
+      if (item.nameZh?.trim()) byName.set(item.nameZh.trim().toLowerCase(), item);
+    }
+
     let added = 0;
+    let updated = 0;
     let skipped = 0;
     const categoriesToAdd = new Set<string>();
     const newProducts: Product[] = [];
 
     for (let i = 0; i < FILAMENT_CATALOG_SEED.length; i += 1) {
       const seed = FILAMENT_CATALOG_SEED[i];
-      if (existingKeys.has(seed.sku.toLowerCase()) || existingKeys.has(seed.nameZh.toLowerCase())) {
+      const skuKey = seed.sku.toLowerCase();
+      const nameKey = seed.nameZh.toLowerCase();
+      const hitBySku = bySku.get(skuKey);
+      const hitByName = byName.get(nameKey);
+
+      if (hitBySku) {
+        if (syncExisting) {
+          const changed =
+            hitBySku.nameZh !== seed.nameZh ||
+            hitBySku.nameEn !== seed.nameEn ||
+            hitBySku.costPrice !== seed.costPrice ||
+            hitBySku.price !== seed.price ||
+            hitBySku.color !== seed.color ||
+            hitBySku.packWeight !== seed.packWeight ||
+            hitBySku.packHeight !== seed.packHeight ||
+            hitBySku.descriptionZh !== seed.descriptionZh ||
+            JSON.stringify(hitBySku.tiersNoTax || []) !== JSON.stringify(seed.tiersNoTax || []) ||
+            JSON.stringify(hitBySku.tiersTax || []) !== JSON.stringify(seed.tiersTax || []);
+          if (changed) {
+            hitBySku.nameZh = seed.nameZh;
+            hitBySku.nameEn = seed.nameEn;
+            hitBySku.model = seed.model;
+            hitBySku.category = seed.category;
+            hitBySku.unit = seed.unit;
+            hitBySku.price = seed.price;
+            hitBySku.currency = seed.currency;
+            hitBySku.costPrice = seed.costPrice;
+            hitBySku.costCurrency = seed.costCurrency;
+            hitBySku.tiersNoTax = seed.tiersNoTax;
+            hitBySku.tiersTax = seed.tiersTax;
+            hitBySku.hsCode = seed.hsCode;
+            hitBySku.material = seed.material;
+            hitBySku.color = seed.color;
+            hitBySku.sizeSpec = seed.sizeSpec;
+            hitBySku.netWeight = seed.netWeight;
+            hitBySku.packWeight = seed.packWeight;
+            hitBySku.packLength = seed.packLength;
+            hitBySku.packWidth = seed.packWidth;
+            hitBySku.packHeight = seed.packHeight;
+            hitBySku.unitsPerCarton = seed.unitsPerCarton;
+            hitBySku.moq = seed.moq;
+            hitBySku.certifications = seed.certifications;
+            hitBySku.descriptionZh = seed.descriptionZh;
+            hitBySku.descriptionEn = seed.descriptionEn;
+            hitBySku.tags = seed.tags;
+            hitBySku.updatedAt = now;
+            categoriesToAdd.add(seed.category);
+            updated += 1;
+          } else {
+            skipped += 1;
+          }
+        } else {
+          skipped += 1;
+        }
+        continue;
+      }
+
+      if (hitByName) {
         skipped += 1;
         continue;
       }
+
       categoriesToAdd.add(seed.category);
       const product: Product = {
         id: `prod_flm_${seed.seedKey}_${Date.now()}_${i}`,
@@ -950,13 +1010,15 @@ export function registerToolsRoutes(app: Express) {
         updatedAt: now
       };
       newProducts.push(product);
-      existingKeys.add(seed.sku.toLowerCase());
-      existingKeys.add(seed.nameZh.toLowerCase());
+      bySku.set(skuKey, product);
+      byName.set(nameKey, product);
       added += 1;
     }
 
-    if (newProducts.length > 0) {
-      store.products.unshift(...newProducts);
+    if (newProducts.length > 0 || updated > 0) {
+      if (newProducts.length > 0) {
+        store.products.unshift(...newProducts);
+      }
       const existingCats = productCategoriesForUser(req.user!);
       const mergedCats = [...existingCats];
       for (const cat of categoriesToAdd) {
@@ -971,6 +1033,7 @@ export function registerToolsRoutes(app: Express) {
 
     res.json({
       added,
+      updated,
       skipped,
       total: FILAMENT_CATALOG_SEED.length,
       products: store.products
@@ -1068,7 +1131,7 @@ export function registerToolsRoutes(app: Express) {
       destDetail: z.string().max(200).default(""),
       modeId: z.string().max(24).default("FOB"),
       currency: z.string().max(12).default("USD"),
-      fxRate: z.number().min(0.0001).max(100000).default(7.22),
+      fxRate: z.number().min(0.0001).max(100000).default(7),
       marginPct: z.number().min(-50).max(90).default(25),
       discountPct: z.number().min(0).max(90).default(0),
       useRebate: z.boolean().default(true),

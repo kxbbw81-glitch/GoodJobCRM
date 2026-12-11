@@ -16,6 +16,7 @@ import {
 } from "./models";
 import { importFilamentCatalog } from "./products";
 import {
+  findTdsForProduct,
   QQ_COUNTRIES,
   QQ_COUNTRY_CITIES,
   QQ_CURRENCY_META,
@@ -24,6 +25,7 @@ import {
   QQ_TRADE_MODES,
   type QuickQuoteCountry,
   type QuickQuoteModeId,
+  type QuickQuoteTdsEntry,
   type QuickQuoteTradeMode
 } from "./quick-quote-data";
 import { escapeHtml, qs, qsa } from "./shared";
@@ -216,7 +218,7 @@ function defaultQuickQuoteState(): QuickQuoteState {
     quoteCode: generateQuoteCode("SAMPLE"),
     sourceSampleCode: "",
     currency: "USD",
-    fxRate: 7.22,
+    fxRate: 7,
     countryCode: us.code,
     destDetail: "",
     customCountries: [],
@@ -306,9 +308,14 @@ function loadQuickQuoteState(): QuickQuoteState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<QuickQuoteState>;
+    const migratedFx =
+      (parsed.currency || "USD") === "USD" && Number(parsed.fxRate) === 7.22
+        ? 7
+        : Number(parsed.fxRate) || base.fxRate;
     return {
       ...base,
       ...parsed,
+      fxRate: migratedFx,
       customer: { ...base.customer, ...(parsed.customer || {}) },
       policyOpts: { ...base.policyOpts, ...(parsed.policyOpts || {}) },
       customCountries: Array.isArray(parsed.customCountries) ? parsed.customCountries : [],
@@ -363,22 +370,31 @@ function fmtRmb(rmbAmount: number): string {
   return `¥${Math.round(Number(rmbAmount || 0)).toLocaleString("zh-CN")}`;
 }
 
-function isSpecialtyMaterial(nameAndEn: string): boolean {
-  return /(?:cf|gf|carbon|glass\s*fiber|碳纤|玻纤|nylon|\bpa\b|尼龙|peek|pei|ultem|\bpc\b|聚碳酸酯|esd|防静电|阻燃|flame|pva|bvoh|水溶|metal|金属|wood|木质|夜光|glow|温变|光变|thermo|uv)/i.test(nameAndEn);
+function isSpecialtyMaterial(nameAndEn: string, sku = ""): boolean {
+  const text = `${sku} ${nameAndEn}`.toLowerCase();
+  if (/色母|母粒|母料|masterbatch|颗粒|pellet|granule|resin|光敏树脂/.test(text)) return true;
+  if (
+    /(^|[^a-z])(abs|asa|tpu|tpu95a|tpu98a|tpe|pctg|hips|lw|pa|pa6|pa12|paht|ppa|pps|ppsu|pvdf|peba|pekk|nylon|pc|pp|pom|peek|pei|ultem|esd|pva|bvoh|pvb|pok|fr|v-0|cf|gf|cf20|metal)([^a-z]|$)|柔性|弹性体|发泡|耐候|尼龙|碳纤|玻纤|金属|高温|防静电|阻燃|水溶|可抛光|木质|夜光|温变|光变|聚苯硫醚|聚偏氟乙烯|聚苯砜|聚醚酮酮/.test(
+      text
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isPelletOrMasterbatch(nameAndEn: string): boolean {
-  return /(?:颗粒|母粒|母料|pellet|masterbatch|granule|virgin\s*resin)/i.test(nameAndEn);
+  return /(?:颗粒|母粒|母料|pellet|masterbatch|granule|virgin\s*resin|\bpok\b)/i.test(nameAndEn);
 }
 
 function perUnitCbmFromProduct(p: Product): number {
   const perCtn = Math.max(1, Number(p.unitsPerCarton) || 10);
   if (p.packLength && p.packWidth && p.packHeight) {
     const cartonM3 = (p.packLength * p.packWidth * p.packHeight) / 1_000_000;
-    return Number((cartonM3 / perCtn).toFixed(5));
+    return Number((cartonM3 / perCtn).toFixed(6));
   }
   const combined = `${p.nameZh} ${p.nameEn}`;
-  return isPelletOrMasterbatch(combined) ? 0.0014 : 0.0042;
+  return isPelletOrMasterbatch(combined) ? 0.0014 : 0.003284;
 }
 
 function effectiveRmbCostFromProduct(p: Product, qty = 1): number {
@@ -386,22 +402,22 @@ function effectiveRmbCostFromProduct(p: Product, qty = 1): number {
   const tiers = useTax && p.tiersTax?.length ? p.tiersTax : p.tiersNoTax?.length ? p.tiersNoTax : p.tiersTax;
   let baseCost = Number(p.costPrice ?? 0);
   if (tiers && tiers.length > 0) {
-    if (qty >= 2000 && tiers[2] != null) baseCost = tiers[2];
-    else if (qty >= 500 && tiers[1] != null) baseCost = tiers[1];
+    if (qty >= 1000 && tiers[2] != null) baseCost = tiers[2];
+    else if (qty >= 100 && tiers[1] != null) baseCost = tiers[1];
     else if (tiers[0] != null) baseCost = tiers[0];
   }
   if (baseCost > 0) {
     const costCur = (p.costCurrency || "CNY").toUpperCase();
     if (costCur === "CNY" || costCur === "RMB") return baseCost;
-    const rate = QQ_CURRENCY_META[costCur]?.rate || 7.22;
+    const rate = QQ_CURRENCY_META[costCur]?.rate || 7;
     return r2(baseCost * rate);
   }
   if (p.price > 0) {
     const cur = (p.currency || "USD").toUpperCase();
-    const rate = QQ_CURRENCY_META[cur]?.rate || 7.22;
-    return r2(p.price * rate * 0.78);
+    const rate = QQ_CURRENCY_META[cur]?.rate || 7;
+    return r2(p.price * rate * 0.72);
   }
-  return 40;
+  return 35;
 }
 
 function computeCartTotals(cartOverride?: QuickQuoteCartItem[]): CartTotals {
@@ -637,6 +653,42 @@ function translateColorToEn(raw: string): string {
   let s = String(raw || "").trim();
   if (!s) return "";
   const map: Array<[RegExp, string]> = [
+    [/哑光牛油果绿|牛油果绿/g, "Matte Avocado Green"],
+    [/哑光晴川蓝|晴川蓝/g, "Matte Glacier Blue"],
+    [/哑光紫罗兰|紫罗兰/g, "Matte Violet"],
+    [/哑光鹅黄|鹅黄/g, "Matte Pastel Yellow"],
+    [/哑光米杏|米杏/g, "Matte Apricot Beige"],
+    [/哑光卡其|卡其/g, "Matte Khaki"],
+    [/哑光浅木|浅木/g, "Matte Light Wood"],
+    [/哑光浅咖|浅咖/g, "Matte Light Coffee"],
+    [/哑光浅蓝|浅蓝/g, "Matte Light Blue"],
+    [/哑光肤色/g, "Matte Skin"],
+    [/哑光黑/g, "Matte Black"],
+    [/哑光白/g, "Matte White"],
+    [/哑光灰/g, "Matte Grey"],
+    [/哑光粉/g, "Matte Pink"],
+    [/哑光红/g, "Matte Red"],
+    [/哑光黄/g, "Matte Yellow"],
+    [/哑光绿/g, "Matte Green"],
+    [/哑光橙/g, "Matte Orange"],
+    [/深灰/g, "Dark Grey"],
+    [/浅灰/g, "Light Grey"],
+    [/暖白/g, "Warm White"],
+    [/天蓝/g, "Sky Blue"],
+    [/湖蓝/g, "Lake Blue"],
+    [/深蓝/g, "Dark Blue"],
+    [/丛林绿/g, "Jungle Green"],
+    [/柠檬绿/g, "Lime Green"],
+    [/青绿/g, "Mint Teal"],
+    [/花生棕/g, "Peanut Brown"],
+    [/樱花粉/g, "Sakura Pink"],
+    [/香芋紫/g, "Taro Purple"],
+    [/大理石色?/g, "Marble"],
+    [/夜光绿/g, "Glow Green"],
+    [/夜光本色/g, "Glow Natural"],
+    [/透明本色|透明色?|高透/g, "Clear"],
+    [/自然色|原色|本色/g, "Natural"],
+    [/仿木|木色/g, "Wood"],
     [/黑色|黑/g, "Black"],
     [/白色|白/g, "White"],
     [/灰色|灰/g, "Grey"],
@@ -649,15 +701,50 @@ function translateColorToEn(raw: string): string {
     [/粉色|粉/g, "Pink"],
     [/金色|金/g, "Gold"],
     [/银色|银/g, "Silver"],
-    [/透明|高透/g, "Clear"],
-    [/原色|本色/g, "Natural"],
-    [/混色|多色|待定/g, "Assorted/TBD"],
+    [/棕色|棕/g, "Brown"],
+    [/青色|青/g, "Cyan"],
+    [/肤色/g, "Skin"],
+    [/混色|多色|待定/g, "Assorted"],
     [/马卡龙/g, "Macaron"],
     [/彩虹/g, "Rainbow"]
   ];
   for (const [rx, rep] of map) s = s.replace(rx, ` ${rep} `);
   s = s.replace(/[\u4e00-\u9fa5（），、。；：]/g, " ").replace(/\s+/g, " ").trim();
   return s;
+}
+
+function parseProductSingleColors(rawColor = ""): string[] {
+  const shortMap: Record<string, string> = {
+    黑: "黑色",
+    白: "白色",
+    灰: "灰色",
+    红: "红色",
+    蓝: "蓝色",
+    绿: "绿色",
+    黄: "黄色",
+    橙: "橙色",
+    紫: "紫色",
+    粉: "粉色",
+    金: "金色",
+    银: "银色",
+    棕: "棕色"
+  };
+  const rawHead = String(rawColor || "")
+    .split(/[·｜|]/)[0]
+    .replace(/[(（][^）)]*[)）]/g, "")
+    .trim();
+  const toks = rawHead
+    .split(/[、，,/；;]/)
+    .map((s) => s.replace(/等.*$/, "").replace(/为主$/, "").trim())
+    .filter(
+      (s) =>
+        Boolean(s) &&
+        s.length <= 14 &&
+        !/1688|参考|实价|盒规|喷嘴|热床|密度|支持|色系|原色颗粒|定制|MOQ|注塑级/i.test(s)
+    )
+    .map((c) => shortMap[c] || c);
+  const uniq = Array.from(new Set(toks));
+  return uniq.length > 0 ? uniq : ["黑色", "白色", "自然色"];
 }
 
 function getEnNameForItem(item: QuickQuoteCartItem): string {
@@ -737,27 +824,42 @@ function buildParsedItemFromHint(seedHint: string, qty: number, colorNote = ""):
       spoolType: pellet ? "Moisture-Proof Foil Bag" : "Plastic Spool",
       specLabel: prod.sizeSpec || (pellet ? "25kg/袋" : "1kg 标准卷"),
       qty,
-      colorNote: colorNote || prod.color || "Standard",
+      colorNote: colorNote || parseProductSingleColors(prod.color)[0] || "Black",
       isPellet: pellet,
-      isSpecialty: isSpecialtyMaterial(combined)
+      isSpecialty: isSpecialtyMaterial(combined, prod.sku)
     };
   }
   const fallbackMap: Record<string, { name: string; enName: string; cost: number; gross: number; pellet?: boolean; spec?: boolean }> = {
-    pla: { name: "PLA 标准款 (1.75mm)", enName: "Standard PLA", cost: 36, gross: 1.31 },
+    pla: { name: "PLA 标准款 (1.75mm)", enName: "Standard PLA", cost: 29, gross: 1.31 },
     pla_plus: { name: "PLA+ / 高速 High-Speed PLA", enName: "PLA+ / High-Speed PLA", cost: 42, gross: 1.31 },
     pla_matte: { name: "PLA Matte 哑光 / Silk 丝绸", enName: "Matte PLA / Silk PLA", cost: 46, gross: 1.31 },
     pla_multi: { name: "PLA 双色/三色丝绸渐变", enName: "Dual/Tri-Color Silk PLA", cost: 58, gross: 1.31 },
     petg: { name: "PETG 高透/高速款", enName: "High-Speed PETG", cost: 40, gross: 1.31 },
-    abs: { name: "ABS 工程标准款", enName: "Standard ABS", cost: 39, gross: 1.31 },
-    asa: { name: "ASA 户外耐候工程料", enName: "Weather-Resistant ASA", cost: 56, gross: 1.31 },
-    tpu95a: { name: "TPU 95A 柔性耗材", enName: "Flexible TPU 95A", cost: 64, gross: 1.34 },
-    petg_cf: { name: "PETG-CF 碳纤维增强", enName: "PETG-CF (Carbon Fiber)", cost: 50.6, gross: 1.34, spec: true },
-    pa_cf: { name: "PA-CF 尼龙碳纤维", enName: "PA-CF (Nylon Carbon Fiber)", cost: 95, gross: 1.36, spec: true },
+    sc_petg_matte: { name: "SC PETG 哑光", enName: "PETG Matte", cost: 26, gross: 1.31 },
+    abs: { name: "ABS 工程标准款", enName: "Standard ABS", cost: 39, gross: 1.31, spec: true },
+    asa: { name: "ASA 户外耐候工程料", enName: "Weather-Resistant ASA", cost: 45, gross: 1.31, spec: true },
+    asa_gf: { name: "ASA-GF 户外耐候玻纤增强", enName: "ASA-GF (Glass Fiber ASA)", cost: 55, gross: 1.34, spec: true },
+    tpu95a: { name: "TPU 95A 柔性耗材", enName: "Flexible TPU 95A", cost: 64, gross: 1.34, spec: true },
+    pvb: { name: "PVB 聚乙烯醇缩丁醛 (可抛光特种料)", enName: "PVB (Polyvinyl Butyral)", cost: 140, gross: 1.31, spec: true },
+    petg_cf: { name: "PETG-CF 碳纤维增强", enName: "PETG-CF (Carbon Fiber)", cost: 58.07, gross: 1.34, spec: true },
+    petg_gf: { name: "PETG-GF 玻纤增强", enName: "PETG-GF (Glass Fiber)", cost: 38.5, gross: 1.34, spec: true },
+    pa6_pa12_cf: { name: "PA6-CF 尼龙6碳纤维", enName: "PA6-CF (Carbon Fiber Nylon 6)", cost: 95, gross: 1.38, spec: true },
+    pa12_cf: { name: "PA12-CF 尼龙12碳纤维 (工业级)", enName: "PA12-CF (Carbon Fiber Nylon 12)", cost: 260, gross: 1.38, spec: true },
+    pa12_tough: { name: "PA12 尼龙高韧性", enName: "PA12 High-Toughness Nylon", cost: 190, gross: 1.4, spec: true },
+    pa_cf: { name: "PA-CF 尼龙碳纤 (高温工程)", enName: "PA-CF (Carbon Fiber Nylon)", cost: 165, gross: 1.38, spec: true },
+    ppa_cf: { name: "PPA-CF 高温尼龙碳纤 (黑色)", enName: "PPA-CF (Carbon Fiber Reinforced PPA)", cost: 280, gross: 1.38, spec: true },
+    ppa_cf20: { name: "PPA-CF20 增强碳纤维 (高温尼龙碳纤)", enName: "PPA-CF20 (Carbon Fiber Reinforced PPA)", cost: 300, gross: 1.38, spec: true },
+    paht_cf: { name: "PAHT-CF 耐高温尼龙碳纤", enName: "PAHT-CF (High-Temp Nylon CF)", cost: 200, gross: 1.38, spec: true },
+    pps_cf: { name: "PPS-CF 聚苯硫醚碳纤", enName: "PPS-CF (Carbon Fiber PPS)", cost: 150, gross: 1.38, spec: true },
+    peba: { name: "PEBA 尼龙弹性体", enName: "PEBA High-Rebound Elastomer", cost: 300, gross: 1.34, spec: true },
+    peek: { name: "PEEK 聚醚醚酮", enName: "PEEK Ultra High-Temp Filament", cost: 950, gross: 1.4, spec: true },
+    pekk: { name: "PEKK 聚醚酮酮", enName: "PEKK Ultra High-Temp Filament", cost: 1000, gross: 1.4, spec: true },
     mb_pla_basic: { name: "PLA 基础色母粒", enName: "PLA Basic Color Masterbatch", cost: 36, gross: 1.05, pellet: true, spec: true },
     mb_pla_macaron: { name: "PLA 马卡龙色母粒", enName: "PLA Macaron Color Masterbatch", cost: 38, gross: 1.05, pellet: true, spec: true },
     mb_pla_silk: { name: "PLA 丝绸彩色母粒", enName: "PLA Silk Color Masterbatch", cost: 38, gross: 1.05, pellet: true, spec: true },
     pla_zr604: { name: "ZR 原色 PLA 树脂颗粒 (FGF级)", enName: "ZR Natural Uncolored PLA Resin Pellets", cost: 21, gross: 1.02, pellet: true, spec: true },
-    resin_std: { name: "405nm 标准刚性光敏树脂", enName: "405nm Standard Photopolymer Resin", cost: 48, gross: 1.25 }
+    pok_m550f: { name: "POK 树脂颗粒 M550F (注塑级)", enName: "POK Resin Pellets M550F", cost: 23.15, gross: 1.02, pellet: true, spec: true },
+    resin_std: { name: "405nm 标准/类ABS光敏树脂 (1kg瓶)", enName: "405nm Standard / ABS-Like UV Resin", cost: 52, gross: 1.28, spec: true }
   };
   const fb = fallbackMap[seedHint] || fallbackMap.pla;
   return {
@@ -781,12 +883,27 @@ function buildParsedItemFromHint(seedHint: string, qty: number, colorNote = ""):
 
 function detectMaterialSeedKey(line: string): string | null {
   const l = line.toLowerCase();
-  if (/(uncolou?red\s*pla|natural\s*pla\s*pellet|virgin\s*pla|fgf\s*printer|原色.*pla.*颗粒|本色.*pla.*颗粒|zr604|zr802)/i.test(l)) return "pla_zr604";
+  if (/\bpok\b/i.test(l)) return "pok_m550f";
+  if (/(uncolou?red\s*pla|natural\s*pla\s*pellet|virgin\s*pla|fgf\s*printer|原色.*pla.*颗粒|本色.*pla.*颗粒|zr604|zr802|zr201|zr601)/i.test(l)) return "pla_zr604";
   if (/(macaron.*masterbatch|马卡龙.*色母|马卡龙.*母粒)/i.test(l)) return "mb_pla_macaron";
   if (/(silk.*masterbatch|丝绸.*色母|丝绸.*母粒)/i.test(l)) return "mb_pla_silk";
   if (/(masterbatch|色母粒|色母|母料)/i.test(l)) return "mb_pla_basic";
+  if (/ppa[\s-]?cf\s*20/i.test(l)) return "ppa_cf20";
+  if (/ppa[\s-]?cf/i.test(l)) return "ppa_cf";
+  if (/paht[\s-]?cf/i.test(l)) return "paht_cf";
+  if (/pps[\s-]?cf/i.test(l)) return "pps_cf";
+  if (/pa\s*12[\s-]?cf|nylon\s*12[\s-]?cf/i.test(l)) return "pa12_cf";
+  if (/pa\s*6[\s-]?cf|nylon\s*6[\s-]?cf/i.test(l)) return "pa6_pa12_cf";
+  if (/\bpa\s*12\b|尼龙\s*12/i.test(l)) return "pa12_tough";
   if (/(pa[\s-]?cf|nylon[\s-]?cf|尼龙碳纤)/i.test(l)) return "pa_cf";
+  if (/\bpekk\b/i.test(l)) return "pekk";
+  if (/\bpeek\b/i.test(l)) return "peek";
+  if (/\bpeba\b/i.test(l)) return "peba";
+  if (/\bpvb\b/i.test(l)) return "pvb";
+  if (/(asa[\s-]?gf|asa玻纤)/i.test(l)) return "asa_gf";
+  if (/(petg[\s-]?gf|petg玻纤)/i.test(l)) return "petg_gf";
   if (/(petg[\s-]?cf|petg碳纤)/i.test(l)) return "petg_cf";
+  if (/(petg.*matte|matte.*petg|petg.*哑光|哑光.*petg)/i.test(l)) return "sc_petg_matte";
   if (/(tri[\s-]?colou?r|dual[\s-]?colou?r|multi[\s-]?colou?r|三色|双色)/i.test(l)) return "pla_multi";
   if (/(resin|405nm|光敏树脂)/i.test(l)) return "resin_std";
   if (/\btpu\b|柔性/i.test(l)) return "tpu95a";
@@ -1001,24 +1118,24 @@ function buildQuoteOutput(totals: CartTotals, calc: ModeCalcResult, modeObj: Qui
   const hasPostalCode = /\b\d{4,6}\b|[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}/i.test(qqState.destDetail || "");
 
   const perMatPricing = qqState.cart.map((item) => {
-    const isStd = !item.isSpecialty && !isSpecialtyMaterial(`${item.name} ${item.enName}`) && !item.isPellet;
+    const isStd = !item.isSpecialty && !isSpecialtyMaterial(`${item.name} ${item.enName}`, item.sku) && !item.isPellet;
+    const sampleMult = isStd ? 1.4 : 1.05;
     const unitCostNet = item.unitCost * (1 - totals.effectiveDiscount / 100) + item.oemFee;
     const exwQuoteRmb = unitCostNet / (1 - m);
-    const tierStepCur = r2(Math.max(0.2, Math.min(0.5, 2.5 / fx)));
 
     let sampleUnitCur = 0;
     let p100Cur = 0;
     if (isSample) {
       sampleUnitCur = r2(exwQuoteRmb / fx);
-      p100Cur = r2(sampleUnitCur / 1.4);
+      p100Cur = r2(sampleUnitCur / sampleMult);
       if (p100Cur >= sampleUnitCur) p100Cur = r2(Math.max(0.01, sampleUnitCur - 0.01));
     } else {
       const fobBaseRmb = (unitCostNet + (totals.totalQty > 0 ? qqState.localFeeRmb / Math.max(100, totals.totalQty) : 9)) / (1 - m);
       p100Cur = r2(fobBaseRmb / fx);
-      sampleUnitCur = r2(p100Cur * 1.4);
+      sampleUnitCur = r2(p100Cur * sampleMult);
     }
-    const p500Cur = r2(Math.max(0.5, p100Cur - tierStepCur));
-    const p2000Cur = r2(Math.max(0.5, p500Cur - tierStepCur));
+    const p500Cur = isStd ? r2(Math.max(0.5, p100Cur * 0.955)) : r2(Math.max(0.5, p100Cur * 0.98));
+    const p2000Cur = isStd ? r2(Math.max(0.5, p100Cur * 0.91)) : r2(Math.max(0.5, p100Cur * 0.96));
     return { item, isStd, p100Cur, p500Cur, p2000Cur, sampleUnitCur };
   });
 
@@ -1362,7 +1479,7 @@ ${bulkTierZh}${mbTermsZh}${optBlockZh}
   }
 
   const issues: string[] = [];
-  const hasSpec = qqState.cart.some((i) => i.isSpecialty || isSpecialtyMaterial(`${i.name} ${i.enName}`));
+  const hasSpec = qqState.cart.some((i) => i.isSpecialty || isSpecialtyMaterial(`${i.name} ${i.enName}`, i.sku));
   const floor = hasSpec ? qqTeamRules.minMarginSpecPct : qqTeamRules.minMarginStdPct;
   if (calc.marginRealPct < floor) {
     issues.push(`L3 毛利红线：当前净毛利 ${calc.marginRealPct.toFixed(1)}% 低于${hasSpec ? "特种料" : "常规料"}底线 ${floor}%（须主管审批）`);
@@ -1558,6 +1675,64 @@ function openSopDrawerModal() {
   });
 }
 
+/* ===================== TDS 物性 / 卖点 / 打印指南弹窗 (v6.6) ===================== */
+
+export function openProductTdsModal(titleZh: string, titleEn: string, tds: QuickQuoteTdsEntry) {
+  const escBr = (s: string) => escapeHtml(s || "—").replace(/\r?\n/g, "<br>");
+  openModal(
+    `TDS 物性详情 · ${titleZh}${titleEn ? ` (${titleEn})` : ""}`,
+    `
+    <div class="qq-sop-modal">
+      <div class="inline-actions" style="margin-bottom:10px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-primary" id="qqCopyTdsSellingBtn">复制产品卖点</button>
+        <button type="button" class="btn btn-sm" id="qqCopyTdsPrintBtn">复制打印要点（发客参数）</button>
+        <button type="button" class="btn btn-sm" id="qqCopyTdsAllBtn">复制全套 TDS 摘要</button>
+        <small style="margin-left:auto; color:var(--muted);">来源：TDS 物性.xlsx（${escapeHtml(tds.sourceName || titleZh)}）</small>
+      </div>
+      ${tds.colors ? `<div class="qq-sop-item"><div class="qq-sop-head"><b>双语颜色参考 (Colors)</b></div><div style="font-size:12px; line-height:1.6;">${escBr(tds.colors)}</div></div>` : ""}
+      <div class="qq-sop-item">
+        <div class="qq-sop-head"><b>产品物性与力学参数 (Parameters)</b></div>
+        <div style="font-size:12px; line-height:1.6;">${escBr(tds.params)}</div>
+      </div>
+      <div class="qq-sop-item">
+        <div class="qq-sop-head"><b>核心卖点 (Selling Points)</b></div>
+        <div style="font-size:12px; line-height:1.6;">${escBr(tds.selling)}</div>
+      </div>
+      ${tds.apps ? `<div class="qq-sop-item"><div class="qq-sop-head"><b>适用模型与场景 (Applications)</b></div><div style="font-size:12px; line-height:1.6;">${escBr(tds.apps)}</div></div>` : ""}
+      ${tds.prosCons ? `<div class="qq-sop-item"><div class="qq-sop-head"><b>优缺点分析 (Pros & Cons)</b></div><div style="font-size:12px; line-height:1.6;">${escBr(tds.prosCons)}</div></div>` : ""}
+      <div class="qq-sop-item">
+        <div class="qq-sop-head"><b>打印工艺与烘干要点 (Printing Guide)</b></div>
+        <div style="font-size:12px; line-height:1.6;">${escBr(tds.printing)}</div>
+      </div>
+    </div>
+    `,
+    `<button class="btn primary" data-modal-close type="button">关闭</button>`
+  );
+
+  qs<HTMLButtonElement>("#qqCopyTdsSellingBtn")?.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(`【${titleZh} (${titleEn}) 核心卖点】\n${tds.selling || ""}`.trim());
+    toast("已复制核心卖点", "ok");
+  });
+  qs<HTMLButtonElement>("#qqCopyTdsPrintBtn")?.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(`【${titleZh} (${titleEn}) 打印参数与工艺要点】\n${tds.params || ""}\n\n${tds.printing || ""}`.trim());
+    toast("已复制打印参数与工艺要点", "ok");
+  });
+  qs<HTMLButtonElement>("#qqCopyTdsAllBtn")?.addEventListener("click", async () => {
+    const full = [
+      `=== ${titleZh} (${titleEn}) · TDS Technical Summary ===`,
+      tds.colors ? `[Colors]\n${tds.colors}` : "",
+      tds.params ? `[Parameters]\n${tds.params}` : "",
+      tds.selling ? `[Selling Points]\n${tds.selling}` : "",
+      tds.apps ? `[Applications]\n${tds.apps}` : "",
+      tds.printing ? `[Printing Guide]\n${tds.printing}` : ""
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    await navigator.clipboard.writeText(full);
+    toast("已复制全套 TDS 摘要", "ok");
+  });
+}
+
 /* ===================== CSV 导出 ===================== */
 
 function exportQuoteCsv() {
@@ -1605,14 +1780,20 @@ function exportQuoteCsv() {
 
 function filteredCatalogProducts(): Product[] {
   const q = qqState.productSearch.trim().toLowerCase();
-  return state.products.filter((p) => {
-    if (qqState.productCatFilter && p.category !== qqState.productCatFilter) return false;
-    if (q) {
-      const hay = `${p.nameZh} ${p.nameEn} ${p.model} ${p.sku || ""} ${p.hsCode} ${p.category} ${(p.tags || []).join(" ")}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const getAlphaKey = (p: Product) => {
+    const n = String(p.nameZh || "").replace(/^\s*(?:★\s*)?(?:SC\s+)?/i, "").trim();
+    return /^[A-Za-z0-9]/.test(n) ? n : String(p.nameEn || n).trim();
+  };
+  return state.products
+    .filter((p) => {
+      if (qqState.productCatFilter && p.category !== qqState.productCatFilter) return false;
+      if (q) {
+        const hay = `${p.nameZh} ${p.nameEn} ${p.model} ${p.sku || ""} ${p.hsCode} ${p.category} ${p.color || ""} ${(p.tags || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => getAlphaKey(a).localeCompare(getAlphaKey(b), "en", { numeric: true, sensitivity: "base" }));
 }
 
 function crmPartnerOptionsHtml(): string {
@@ -1843,10 +2024,11 @@ function renderCartRows() {
     .map((it) => {
       const exwUnitCur = r2(((it.unitCost * (1 - disc / 100) + it.oemFee) / (1 - m)) / fx);
       const exwLineCur = r2(exwUnitCur * it.qty);
+      const hasTds = Boolean(findTdsForProduct(it.sku, it.name, it.enName));
       return `
       <tr data-qq-row="${escapeHtml(it.id)}">
         <td>
-          <div class="qq-item-title">${escapeHtml(it.name)}</div>
+          <div class="qq-item-title">${escapeHtml(it.name)}${hasTds ? ` <button type="button" class="btn btn-sm ghost" style="padding:1px 6px; min-height:20px; font-size:11px;" data-qq-row-tds="${escapeHtml(it.id)}" title="查看该材质 TDS 物性/卖点/打印要点">TDS</button>` : ""}</div>
           <input class="qq-inline-text" data-qq-field="enName" value="${escapeHtml(it.enName)}" placeholder="English Name (英文话术使用)">
         </td>
         <td>
@@ -1898,6 +2080,16 @@ function renderCartRows() {
     });
   });
 
+  qsa<HTMLButtonElement>("[data-qq-row-tds]", tbody).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.qqRowTds;
+      const item = qqState.cart.find((x) => x.id === id);
+      if (!item) return;
+      const tds = findTdsForProduct(item.sku, item.name, item.enName);
+      if (tds) openProductTdsModal(item.name, item.enName, tds);
+    });
+  });
+
   refreshComputedPanels();
 }
 
@@ -1910,8 +2102,8 @@ function renderCatalogPickerArea() {
   if (state.products.length === 0) {
     host.innerHTML = `
       <div class="qq-empty-catalog">
-        <p>当前团队 CRM 产品库还没有产品。一键导入 68 个 3D 打印耗材/色母粒/树脂颗粒标准库后即可直接选品核价！</p>
-        <button type="button" class="btn btn-primary" id="qqQuickImportCatalogBtn">一键导入 3D 耗材标准库（68 SKU）</button>
+        <p>当前团队 CRM 产品库还没有产品。一键导入 v6.6 最新 91 款 3D 打印耗材/色母粒/树脂颗粒标准库（含单色联动 SKU 与 TDS 物性库）后即可直接选品核价！</p>
+        <button type="button" class="btn btn-primary" id="qqQuickImportCatalogBtn">一键导入 3D 耗材标准库（v6.6 · 91 SKU）</button>
       </div>
     `;
     qs<HTMLButtonElement>("#qqQuickImportCatalogBtn", host)?.addEventListener("click", async (e) => {
@@ -1926,14 +2118,36 @@ function renderCatalogPickerArea() {
   const activeProd = list.find((p) => p.id === qqState.selectedProductId) || list[0];
   if (activeProd) qqState.selectedProductId = activeProd.id;
 
-  const tierHint =
-    activeProd && (activeProd.tiersTax?.length || activeProd.tiersNoTax?.length)
-      ? `<div class="qq-tier-hint">阶梯成本参考：${activeProd.tiersTax?.length ? `含税 ${activeProd.tiersTax.join(" / ")}` : ""} ${activeProd.tiersNoTax?.length ? `｜未税 ${activeProd.tiersNoTax.join(" / ")}` : ""} ${escapeHtml(activeProd.costCurrency || "CNY")}${activeProd.moq ? ` · MOQ ${activeProd.moq}` : ""}${activeProd.certifications ? ` · ${escapeHtml(activeProd.certifications)}` : ""}</div>`
-      : activeProd?.certifications
-        ? `<div class="qq-tier-hint">认证/合规：${escapeHtml(activeProd.certifications)}${activeProd.moq ? ` · MOQ ${activeProd.moq}` : ""}</div>`
-        : "";
+  const activeTds = activeProd ? findTdsForProduct(activeProd.sku, activeProd.nameZh, activeProd.nameEn) : null;
+  const isActiveStd = activeProd ? !isSpecialtyMaterial(`${activeProd.nameZh} ${activeProd.nameEn}`, activeProd.sku) && !isPelletOrMasterbatch(`${activeProd.nameZh} ${activeProd.nameEn}`) : true;
 
-  const defaultCost = activeProd ? effectiveRmbCostFromProduct(activeProd, 200) : 40;
+  const tierHintParts: string[] = [];
+  if (activeProd && (activeProd.tiersTax?.length || activeProd.tiersNoTax?.length)) {
+    tierHintParts.push(
+      `阶梯成本参考：${activeProd.tiersTax?.length ? `含税 ${activeProd.tiersTax.join(" / ")}` : ""} ${activeProd.tiersNoTax?.length ? `｜未税 ${activeProd.tiersNoTax.join(" / ")}` : ""} ${escapeHtml(activeProd.costCurrency || "CNY")}`
+    );
+  }
+  if (activeProd) {
+    tierHintParts.push(isActiveStd ? "常规基础料（适用前3卷免样 / 12%底线 / -4.5%&-9.0%阶梯）" : "工程/柔性/特种料（不免样 / 20%底线 / -2.0%&-4.0%阶梯）");
+    if (activeProd.moq) tierHintParts.push(`MOQ ${activeProd.moq}`);
+    if (activeProd.certifications) tierHintParts.push(escapeHtml(activeProd.certifications));
+  }
+  const tierHint = tierHintParts.length
+    ? `<div class="qq-tier-hint">${tierHintParts.join(" · ")}${activeTds ? ` <button type="button" class="btn btn-sm" id="qqOpenActiveTdsBtn" style="margin-left:6px; padding:2px 8px; min-height:22px; font-size:11px;">查看完整 TDS 物性 / 卖点 / 打印要点</button>` : ""}</div>`
+    : "";
+
+  const singleColors = parseProductSingleColors(activeProd?.color || "");
+  const colorOptionsHtml =
+    singleColors
+      .map((c) => {
+        const enC = translateColorToEn(c);
+        const label = enC && enC.toLowerCase() !== c.toLowerCase() ? `${c} (${enC})` : c;
+        return `<option value="${escapeHtml(c)}">${escapeHtml(label)}</option>`;
+      })
+      .join("") + `<option value="__CUSTOM__">自定义颜色 / Pantone 专色...</option>`;
+
+  const defaultQty = qqState.orderType === "SAMPLE" ? 2 : 200;
+  const defaultCost = activeProd ? effectiveRmbCostFromProduct(activeProd, defaultQty) : 35;
 
   host.innerHTML = `
     <div class="qq-form-grid">
@@ -1945,16 +2159,21 @@ function renderCatalogPickerArea() {
         </select>
       </label>
       <label class="qq-field">
-        <span>关键词快搜</span>
-        <input type="search" id="qqProdSearchInput" value="${escapeHtml(qqState.productSearch)}" placeholder="输入 PLA / PETG / CF / 颗粒 / SKU...">
+        <span>关键词快搜 (A–Z 排序)</span>
+        <input type="search" id="qqProdSearchInput" value="${escapeHtml(qqState.productSearch)}" placeholder="输入 PLA / PETG / PVB / PPA-CF / POK / SKU...">
       </label>
       <label class="qq-field span-2">
-        <span>选择 CRM 产品 (${list.length} 款匹配)</span>
+        <span>1. 先选材质款式 (${list.length} 款匹配)</span>
         <select id="qqProductSelect">
           ${list.length ? list.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === qqState.selectedProductId ? "selected" : ""}>${escapeHtml(p.nameZh)}${p.nameEn ? ` · ${escapeHtml(p.nameEn)}` : ""} (成本 ¥${effectiveRmbCostFromProduct(p, 1)} · G.W.${p.packWeight ?? 1.31}kg)</option>`).join("") : `<option value="">无匹配产品</option>`}
         </select>
       </label>
       ${tierHint ? `<div class="span-2">${tierHint}</div>` : ""}
+      <label class="qq-field span-2">
+        <span>2. 选择单色 SKU（每次加购对应 1 个颜色 SKU，多色可分次加入）</span>
+        <select id="qqColorSkuSelect">${colorOptionsHtml}</select>
+        <input type="text" id="qqAddColorInput" value="" placeholder="输入自定义颜色或 Pantone 色号（如 Pantone 186C / Matte Navy）" style="margin-top:6px;" hidden>
+      </label>
       <label class="qq-field">
         <span>包装规格</span>
         <select id="qqSpoolSpecSelect">
@@ -1969,7 +2188,7 @@ function renderCatalogPickerArea() {
       </label>
       <label class="qq-field">
         <span>数量</span>
-        <input type="number" id="qqAddQtyInput" min="1" step="1" value="${qqState.orderType === "SAMPLE" ? 2 : 200}">
+        <input type="number" id="qqAddQtyInput" min="1" step="1" value="${defaultQty}">
       </label>
       <label class="qq-field">
         <span>出厂成本 (RMB/件)</span>
@@ -1979,16 +2198,31 @@ function renderCatalogPickerArea() {
         <span>OEM 彩盒/贴标加价 (RMB)</span>
         <input type="number" id="qqAddOemInput" min="0" step="0.5" value="0">
       </label>
-      <label class="qq-field span-2">
-        <span>颜色 / 备注（英文报价建议填英文，如 Black / White / R3D Red）</span>
-        <input type="text" id="qqAddColorInput" value="${escapeHtml(activeProd?.color || "")}" placeholder="如 Black / White / Natural">
-      </label>
-      <div class="span-2 inline-actions">
+      <div class="span-2 inline-actions" style="flex-wrap:wrap;">
         <button type="button" class="btn btn-primary" id="qqAddFromCatalogBtn">+ 加入当前报价清单</button>
-        <button type="button" class="btn" id="qqJumpProductsBtn">去产品库维护</button>
+        <button type="button" class="btn" id="qqSyncCatalogBtn" title="同步最新 v6.6 全部 91 款标准耗材、校准单色 SKU 与 TDS 物性">同步 v6.6 耗材库 (91 SKU)</button>
+        <button type="button" class="btn ghost" id="qqJumpProductsBtn">去产品库维护</button>
       </div>
     </div>
   `;
+
+  qs<HTMLButtonElement>("#qqOpenActiveTdsBtn", host)?.addEventListener("click", () => {
+    if (activeProd && activeTds) openProductTdsModal(activeProd.nameZh, activeProd.nameEn || "", activeTds);
+  });
+
+  qs<HTMLSelectElement>("#qqColorSkuSelect", host)?.addEventListener("change", (e) => {
+    const sel = e.currentTarget as HTMLSelectElement;
+    const customInput = qs<HTMLInputElement>("#qqAddColorInput", host);
+    if (!customInput) return;
+    const isCustom = sel.value === "__CUSTOM__";
+    customInput.hidden = !isCustom;
+    if (isCustom) customInput.focus();
+  });
+
+  qs<HTMLButtonElement>("#qqSyncCatalogBtn", host)?.addEventListener("click", async (e) => {
+    await importFilamentCatalog(e.currentTarget as HTMLButtonElement);
+    renderQuickQuote();
+  });
 
   qs<HTMLSelectElement>("#qqCatFilterSelect", host)?.addEventListener("change", (e) => {
     qqState.productCatFilter = (e.currentTarget as HTMLSelectElement).value;
@@ -2016,8 +2250,6 @@ function renderCatalogPickerArea() {
     const mult = Number(specOpt?.dataset.mult || 1);
     const costInput = qs<HTMLInputElement>("#qqAddCostInput", host);
     if (costInput) costInput.value = String(r2(effectiveRmbCostFromProduct(prod, qty) * mult));
-    const colorInput = qs<HTMLInputElement>("#qqAddColorInput", host);
-    if (colorInput && !colorInput.value) colorInput.value = prod.color || "";
   };
 
   qs<HTMLSelectElement>("#qqProductSelect", host)?.addEventListener("change", () => {
@@ -2038,7 +2270,9 @@ function renderCatalogPickerArea() {
     const qty = Math.max(1, Math.round(Number(qs<HTMLInputElement>("#qqAddQtyInput", host)?.value) || 1));
     const unitCost = Math.max(0, Number(qs<HTMLInputElement>("#qqAddCostInput", host)?.value) || 0);
     const oemFee = Math.max(0, Number(qs<HTMLInputElement>("#qqAddOemInput", host)?.value) || 0);
-    const colorNote = (qs<HTMLInputElement>("#qqAddColorInput", host)?.value || "").trim();
+    const colorSelVal = qs<HTMLSelectElement>("#qqColorSkuSelect", host)?.value || "";
+    const customColorVal = (qs<HTMLInputElement>("#qqAddColorInput", host)?.value || "").trim();
+    const colorNote = colorSelVal === "__CUSTOM__" ? customColorVal || "Custom" : colorSelVal || "Black";
     const combined = `${prod.nameZh} ${prod.nameEn}`;
     const pellet = isPelletOrMasterbatch(combined) || opt?.value === "25kg_bag";
     const mult = Number(opt?.dataset.mult || 1);
@@ -2056,15 +2290,15 @@ function renderCatalogPickerArea() {
       specLabel: opt ? opt.textContent?.split("(")[0].trim() || "1kg 标准卷" : prod.sizeSpec || "1kg 标准卷",
       diameter: pellet ? "" : "1.75mm",
       spoolType: opt?.dataset.spool || "Plastic Spool",
-      colorNote: colorNote || "Standard",
+      colorNote,
       perBox: opt?.value === "25kg_bag" ? 1 : Number(prod.unitsPerCarton || (mult >= 2 ? 4 : 10)),
       netKg,
       grossKg,
-      cbm: Number((baseCbm * Math.max(0.4, mult * 0.95)).toFixed(5)),
+      cbm: Number((baseCbm * Math.max(0.4, mult * 0.95)).toFixed(6)),
       qty,
       unitCost,
       oemFee,
-      isSpecialty: isSpecialtyMaterial(combined),
+      isSpecialty: isSpecialtyMaterial(combined, prod.sku),
       isPellet: pellet
     });
     renderCartRows();
@@ -2085,9 +2319,9 @@ export function renderQuickQuote() {
     <div class="qq-wrap">
       <header class="qq-topbar">
         <div class="qq-topbar-title">
-          <p class="pc-eyebrow">Quick Quote · 外贸极速核价与合规话术引擎</p>
+          <p class="pc-eyebrow">Quick Quote v6.6 · 外贸极速核价与合规话术引擎</p>
           <h1>外贸快速报价台</h1>
-          <p class="pc-sub">直连 CRM 产品库与客户档案 · 48 国 6 模式横向核价 · 询盘邮件解析 · 一键生成合规英文话术并转正式 PI</p>
+          <p class="pc-sub">直连 CRM 91 款产品库与 TDS 物性库 · 款式→单色 SKU 二级联动 · 默认汇率 7 · 48 国 6 模式核价并转正式 PI</p>
         </div>
         <div class="qq-topbar-controls">
           <div class="pc-toggle" role="tablist">
