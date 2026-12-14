@@ -1,52 +1,113 @@
-  <!-- === CUSTOM: NexFab 3D Enterprise Login Screen === -->
-  <section class="login-screen gj-login-v2" aria-label="登录">
-    <div class="login-visual">
-      <div class="gj-v2-grid-bg" aria-hidden="true"></div>
-      <div class="gj-v2-spotlight" aria-hidden="true"></div>
-      <div class="login-brand" aria-label="NexFab 3D CRM">
-        <div class="gj-v2-logo-mark" aria-hidden="true">NF</div>
-        <div>
-          <strong>NexFab 3D CRM</strong>
-          <span>GLOBAL 3D FILAMENT WORKSPACE</span>
+  <!-- === CUSTOM: nexfab Official VI Login Screen === -->
+  <section class="login-screen nf-login" aria-label="登录">
+    <div class="nf-login-visual">
+      <div class="nf-login-grid" aria-hidden="true"></div>
+
+      <div class="nf-brand-lockup" aria-label="nexfab CRM">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#0c1220"/>
+          <path d="M16 2l12 7-12 7L4 9z" fill="#2f6bff"/>
+          <path d="M16 16l12-7v14l-12 7z" fill="#ffb81c" opacity=".95"/>
+        </svg>
+        <div class="nf-brand-wordmark">
+          <strong>nex<b>fab</b></strong>
+          <span class="nf-brand-tag">CRM Workspace</span>
         </div>
       </div>
-      <div class="login-visual-content">
-        <div class="login-copy">
-          <div class="gj-v2-eyebrow"><span class="gj-v2-dot"></span>企业私有化外贸增长与核价中台</div>
-          <h1>外贸客户与报价协同，<br>回归清晰秩序。</h1>
-          <p>打通 91-SKU 3D 耗材快速核价、全邮箱客户往来 AI 分析、WhatsApp 即刻沟通与外贸单证流转的内部专属工作台。</p>
+
+      <div class="nf-hero-main">
+        <div class="nf-eyebrow">
+          <span class="nf-eyebrow-dot"></span>
+          Factory-Direct · 3D Printing Materials CRM
         </div>
-        <div class="growth-system" role="img" aria-label="AI 洞察持续连接全邮箱协同、快速核价台与客户商机">
-          <div class="growth-orbit" aria-hidden="true"></div>
-          <div class="growth-node leads"><strong>全邮箱协同</strong><span>Mail Sync</span></div>
-          <div class="growth-node customers"><strong>快速核价台</strong><span>Quick Quote</span></div>
-          <div class="growth-node opportunities"><strong>客户与商机</strong><span>CRM Pipeline</span></div>
-          <div class="growth-signal leads" aria-hidden="true"></div>
-          <div class="growth-signal customers" aria-hidden="true"></div>
-          <div class="growth-signal opportunities" aria-hidden="true"></div>
-          <div class="ai-core"><strong>AI 洞察</strong><span>Always on</span></div>
+
+        <h1 class="nf-hero-title">
+          Engineered for<br><em>every layer &amp; every deal.</em>
+        </h1>
+
+        <p class="nf-hero-lead">
+          nexfab 内部外贸增长与核价协同中台 —— 统一管理 91-SKU 3D 耗材快速报价、15 邮箱客户往来 AI 洞察、WhatsApp 沟通与全球订单履约。
+        </p>
+
+        <div class="nf-spec-card">
+          <div class="nf-spec-head">
+            <span>// nexfab workspace — live specs</span>
+            <span class="nf-spec-pill">PRIVATE MYSQL</span>
+          </div>
+          <div class="nf-spec-row">
+            <span>Product catalog</span>
+            <span class="nf-spec-val">91 SKU · PLA / PETG / PA-CF</span>
+          </div>
+          <div class="nf-spec-row">
+            <span>Diameter tolerance</span>
+            <span class="nf-spec-val blue">1.75 ± 0.02 mm</span>
+          </div>
+          <div class="nf-spec-row">
+            <span>Mail collaboration</span>
+            <span class="nf-spec-val">15 Mailboxes · AI Thread Analysis</span>
+          </div>
+          <div class="nf-spec-row">
+            <span>Export quote engine</span>
+            <span class="nf-spec-val amber">EXW / FOB / CIF / DDP · PI</span>
+          </div>
+          <div class="nf-spec-row">
+            <span>Compliance &amp; docs</span>
+            <span class="nf-spec-val">ISO 9001 · RoHS · REACH · TDS</span>
+          </div>
+        </div>
+
+        <div class="nf-swatches-bar" aria-hidden="true">
+          <span class="nf-swatches-label">Filament Palette</span>
+          <div class="nf-swatches">
+            <i style="background:#ff5a1f"></i>
+            <i style="background:#ffb81c"></i>
+            <i style="background:#1fb5a5"></i>
+            <i style="background:#2f6bff"></i>
+            <i style="background:#8b5cf6"></i>
+            <i style="background:#ec4899"></i>
+            <i style="background:#16181d"></i>
+            <i style="background:#9aa0a6"></i>
+            <i style="background:#f4f4f1"></i>
+            <i style="background:#c08457"></i>
+          </div>
         </div>
       </div>
-      <div class="gj-v2-visual-foot">
-        <span>NexFab 3D · Internal Workspace</span>
-        <span>Private MySQL · Local-First</span>
+
+      <div class="nf-visual-foot">
+        <span>© 2026 nexfab · Factory-Direct 3D Materials</span>
+        <span>Internal Enterprise Edition</span>
       </div>
     </div>
-    <div class="login-panel">
-      <div class="login-panel-inner">
-        <div class="login-panel-head">
-          <span class="login-panel-status"><i></i>企业内部安全工作区</span>
-          <h2>欢迎登录 NexFab 3D</h2>
+
+    <div class="nf-login-panel">
+      <div class="nf-login-card">
+        <div class="nf-panel-badge"><i></i>INTERNAL SECURE WORKSPACE</div>
+        <div class="nf-panel-head">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#0c1220"/>
+            <path d="M16 2l12 7-12 7L4 9z" fill="#2f6bff"/>
+            <path d="M16 16l12-7v14l-12 7z" fill="#ffb81c" opacity=".95"/>
+          </svg>
+          <h2>登录 nex<b>fab</b> CRM</h2>
         </div>
+
         <div id="loginView">
-          <p class="gj-v2-panel-sub">请使用公司分配的邮箱账号和密码登录工作台。</p>
-          <div class="login-field"><label>工作账号</label><input id="loginEmail" placeholder="请输入公司邮箱或手机号" autocomplete="username"></div>
-          <div class="login-field"><label>登录密码</label><input id="loginPassword" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
-          <button class="btn primary" id="loginButton">进入工作台</button>
+          <p class="nf-panel-sub">请使用公司分配的邮箱账号和密码进入工作台。</p>
+          <div class="login-field">
+            <label for="loginEmail">工作账号</label>
+            <input id="loginEmail" placeholder="name@nexfab3d.com" autocomplete="username">
+          </div>
+          <div class="login-field">
+            <label for="loginPassword">登录密码</label>
+            <input id="loginPassword" type="password" placeholder="请输入密码" autocomplete="current-password">
+          </div>
+          <button class="btn primary" id="loginButton" type="button">进入工作台</button>
           <button class="btn local-login-button" id="localLoginButton" type="button" hidden>一键登录（本机管理员）</button>
           <p class="local-login-hint" id="localLoginHint" hidden>本机模式：账号密码已自动填入，点击进入即可。</p>
-          <p class="login-source-note" style="margin-top:20px;">仅限 NexFab 3D 内部团队授权访问 · 数据私有化存储</p>
-          <div class="login-product-version" id="loginProductVersion" aria-label="系统版本">NexFab 3D CRM</div>
+          <div class="nf-login-foot">
+            <span>仅限 nexfab 内部授权访问</span>
+            <div class="login-product-version" id="loginProductVersion" aria-label="系统版本">nexfab CRM</div>
+          </div>
         </div>
       </div>
     </div>
