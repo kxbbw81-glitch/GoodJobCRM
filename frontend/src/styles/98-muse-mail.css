@@ -1,0 +1,116 @@
+/* === CUSTOM: Muse Mail Collaboration & Customer Analysis Styles === */
+#muse-mail { padding: 18px 22px 30px; max-width: 1960px; margin: 0 auto; }
+#muse-mail .mm-wrap { display: grid; gap: 14px; }
+#muse-mail .mm-topbar {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 12px; border-bottom: 1px solid var(--line, #e2e8f0);
+}
+#muse-mail .mm-topbar h1 { font-size: 21px; font-weight: 700; margin: 2px 0 4px; color: var(--ink, #0f172a); }
+#muse-mail .mm-sub { font-size: 12px; color: var(--muted, #64748b); margin: 0; }
+#muse-mail .mm-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+#muse-mail .mm-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+#muse-mail .mm-kpi {
+  background: var(--surface, #fff); border: 1px solid var(--line, #e2e8f0); border-radius: 10px;
+  padding: 10px 14px; display: grid; gap: 2px;
+}
+#muse-mail .mm-kpi.warn { border-color: #f59e0b; background: #fffbeb; }
+#muse-mail .mm-kpi.brand { border-color: var(--brand, #0f766e); background: var(--brand-tint, #f0fdfa); }
+#muse-mail .mm-kpi span { font-size: 11.5px; color: var(--muted, #64748b); }
+#muse-mail .mm-kpi b { font-size: 20px; font-weight: 700; color: var(--ink, #0f172a); font-variant-numeric: tabular-nums; }
+#muse-mail .mm-kpi.warn b { color: #b45309; }
+#muse-mail .mm-kpi.brand b { color: var(--brand, #0f766e); }
+
+#muse-mail .mm-filters {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--surface, #fff); border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 10px 12px;
+}
+#muse-mail .mm-filters input[type="search"] { flex: 1; min-width: 220px; height: 34px; font-size: 12.5px; }
+#muse-mail .mm-filters select { height: 34px; font-size: 12.5px; min-width: 135px; }
+
+#muse-mail .mm-board {
+  display: grid;
+  grid-template-columns: minmax(290px, 340px) minmax(0, 1.25fr) minmax(320px, 400px);
+  gap: 12px;
+  align-items: start;
+}
+#muse-mail .mm-panel {
+  background: var(--surface, #fff); border: 1px solid var(--line, #e2e8f0); border-radius: 11px;
+  display: flex; flex-direction: column; min-height: 620px; max-height: 76vh; overflow: hidden;
+}
+#muse-mail .mm-panel-head {
+  padding: 11px 14px; border-bottom: 1px solid var(--line, #eef2f6);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+#muse-mail .mm-panel-head b { font-size: 13.5px; color: var(--ink, #0f172a); }
+#muse-mail .mm-panel-head small { font-size: 11.5px; color: var(--muted, #64748b); display: block; }
+#muse-mail .mm-panel-body { padding: 10px 12px; overflow-y: auto; flex: 1; display: grid; gap: 10px; align-content: start; }
+
+#muse-mail .mm-thread-item {
+  border: 1px solid var(--line, #e2e8f0); border-radius: 9px; padding: 10px 11px; cursor: pointer;
+  display: grid; gap: 5px; transition: border-color .14s, background .14s;
+}
+#muse-mail .mm-thread-item:hover { background: var(--surface-2, #f8fafc); border-color: #cbd5e1; }
+#muse-mail .mm-thread-item.is-active { background: var(--brand-tint, #f0fdfa); border-color: var(--brand, #0f766e); }
+#muse-mail .mm-thread-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#muse-mail .mm-thread-company { font-weight: 700; font-size: 13px; color: var(--ink, #0f172a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#muse-mail .mm-thread-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; color: var(--muted, #64748b); }
+#muse-mail .mm-thread-subject { font-size: 12px; font-weight: 600; color: var(--ink, #1e293b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#muse-mail .mm-thread-snippet { font-size: 11.5px; color: var(--muted, #64748b); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+#muse-mail .mm-badge {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+#muse-mail .mm-badge.grade-A { background: #dcfce7; color: #166534; }
+#muse-mail .mm-badge.grade-B { background: #e0f2fe; color: #075985; }
+#muse-mail .mm-badge.grade-C { background: #f1f5f9; color: #475569; }
+#muse-mail .mm-badge.ai { background: #ede9fe; color: #5b21b6; }
+#muse-mail .mm-badge.human { background: #fef3c7; color: #92400e; }
+#muse-mail .mm-badge.paused { background: #fee2e2; color: #991b1b; }
+#muse-mail .mm-badge.alert { background: #fee2e2; color: #991b1b; }
+
+#muse-mail .mm-msg {
+  border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 11px 13px; display: grid; gap: 6px;
+}
+#muse-mail .mm-msg.inbound { background: #ffffff; border-left: 3px solid #2563eb; }
+#muse-mail .mm-msg.outbound_muse { background: #faf5ff; border-left: 3px solid #7c3aed; }
+#muse-mail .mm-msg.outbound_human { background: #f0fdf4; border-left: 3px solid #16a34a; }
+#muse-mail .mm-msg.draft_muse { background: #fffbeb; border-left: 3px solid #d97706; }
+#muse-mail .mm-msg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
+#muse-mail .mm-msg-rule {
+  font-size: 11px; padding: 4px 8px; border-radius: 6px; background: rgba(124, 58, 237, 0.08); color: #5b21b6;
+}
+#muse-mail .mm-msg-subject { font-size: 12.5px; font-weight: 600; color: var(--ink, #0f172a); }
+#muse-mail .mm-msg-body {
+  font-size: 12.5px; line-height: 1.65; color: var(--ink, #1e293b); white-space: pre-wrap; word-break: break-word;
+}
+
+#muse-mail .mm-composer {
+  padding: 10px 12px; border-top: 1px solid var(--line, #eef2f6); display: grid; gap: 8px; background: var(--surface-2, #f8fafc);
+}
+#muse-mail .mm-composer textarea { width: 100%; min-height: 62px; font-size: 12.5px; resize: vertical; }
+#muse-mail .mm-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+#muse-mail .mm-ai-card {
+  border: 1px solid var(--line, #e2e8f0); border-radius: 9px; padding: 10px 12px; display: grid; gap: 6px; background: var(--surface-2, #f8fafc);
+}
+#muse-mail .mm-ai-card.warn { background: #fef2f2; border-color: #fecaca; }
+#muse-mail .mm-ai-card.commit { background: #fffbeb; border-color: #fde68a; }
+#muse-mail .mm-ai-card h4 { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--ink, #0f172a); }
+#muse-mail .mm-ai-card p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ink, #334155); }
+#muse-mail .mm-ai-list { margin: 0; padding-left: 16px; display: grid; gap: 4px; font-size: 12px; line-height: 1.5; color: var(--ink, #334155); }
+#muse-mail .mm-empty { padding: 36px 16px; text-align: center; color: var(--muted, #64748b); font-size: 12.5px; display: grid; gap: 10px; justify-items: center; }
+
+.mm-config-modal { display: grid; gap: 12px; font-size: 12.5px; }
+.mm-config-modal pre {
+  margin: 0; padding: 10px 12px; border-radius: 8px; background: #0f172a; color: #f8fafc;
+  font-size: 11.5px; line-height: 1.55; overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+}
+.mm-config-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mm-config-row input[type="text"] { flex: 1; min-width: 220px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+@media (max-width: 1280px) {
+  #muse-mail .mm-board { grid-template-columns: 1fr; }
+  #muse-mail .mm-panel { min-height: 360px; max-height: none; }
+  #muse-mail .mm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

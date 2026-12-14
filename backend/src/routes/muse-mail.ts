@@ -1,0 +1,832 @@
+// === CUSTOM: Muse Mail Collaboration & Webhook Routes ===
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { Express, Request, Response } from "express";
+import { requireAuth } from "../auth.js";
+import { readJsonSetting, writeJsonSetting } from "../json-settings.js";
+import { analyzeMuseMailThread } from "../muse-mail-ai.js";
+import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
+import { asyncRoute } from "../server-core.js";
+import { getStore } from "../store.js";
+import type {
+  Lead,
+  MuseMailDirection,
+  MuseMailMessage,
+  MuseMailThread,
+  MuseTakeoverStatus,
+  MuseWebhookConfig,
+  User
+} from "../types.js";
+
+const MUSE_CONFIG_KEY = "custom_muse_webhook_config_v1";
+
+function isSupervisorRole(role?: string): boolean {
+  return role === "manager" || role === "admin" || role === "super_admin";
+}
+
+function cleanEmail(raw: unknown): string {
+  const text = String(raw || "").trim();
+  const match = text.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+  const picked = (match ? match[1] : text).trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(picked) ? picked : "";
+}
+
+function extractDomain(email: string): string {
+  const at = email.indexOf("@");
+  return at > 0 ? email.slice(at + 1).toLowerCase() : "";
+}
+
+function normalizeDirection(raw: unknown): MuseMailDirection {
+  const val = String(raw || "").trim().toLowerCase();
+  if (["outbound_muse", "muse", "ai", "ai_reply", "auto_reply", "auto", "out", "outbound", "sent", "reply"].includes(val)) {
+    return "outbound_muse";
+  }
+  if (["outbound_human", "human", "manual", "sales_reply"].includes(val)) {
+    return "outbound_human";
+  }
+  if (["draft_muse", "draft", "pending_review"].includes(val)) {
+    return "draft_muse";
+  }
+  return "inbound";
+}
+
+function safeCompareToken(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+async function getOrInitMuseConfig(): Promise<MuseWebhookConfig> {
+  const envSecret = String(process.env.MUSE_WEBHOOK_SECRET || "").trim();
+  const stored = await readJsonSetting<MuseWebhookConfig | null>(MUSE_CONFIG_KEY, null);
+  if (stored && stored.webhookSecret) {
+    return {
+      ...stored,
+      webhookSecret: envSecret || stored.webhookSecret
+    };
+  }
+  const initial: MuseWebhookConfig = {
+    webhookSecret: envSecret || `muse_${randomBytes(20).toString("hex")}`,
+    autoCreateLead: true,
+    autoAnalyzeOnNewMessage: true,
+    defaultTeamId: getStore().users[0]?.teamId || "team_export",
+    updatedAt: new Date().toISOString()
+  };
+  await writeJsonSetting(MUSE_CONFIG_KEY, initial);
+  return initial;
+}
+
+async function verifyMuseWebhookAuth(req: Request): Promise<{ ok: boolean; config: MuseWebhookConfig }> {
+  const config = await getOrInitMuseConfig();
+  const headerToken = String(req.headers["x-muse-token"] || req.headers["x-api-key"] || "").trim();
+  const authHeader = String(req.headers.authorization || "").trim();
+  const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const queryToken = String(req.query.token || "").trim();
+  const candidate = headerToken || bearerToken || queryToken;
+  if (!candidate || !config.webhookSecret) return { ok: false, config };
+  return { ok: safeCompareToken(candidate, config.webhookSecret), config };
+}
+
+function resolveOwnerByMailbox(teamId: string, mailbox: string): User | null {
+  const store = getStore();
+  const box = mailbox.trim().toLowerCase();
+  const teamUsers = store.users.filter((u) => u.status === "active" && (!teamId || u.teamId === teamId));
+  if (box) {
+    const matched = teamUsers.find(
+      (u) =>
+        u.email.toLowerCase() === box ||
+        (u.outboundEmail || "").toLowerCase() === box ||
+        (u.smtpUser || "").toLowerCase() === box ||
+        (u.imapUser || "").toLowerCase() === box
+    );
+    if (matched) return matched;
+  }
+  return teamUsers.find((u) => u.role === "manager" || u.role === "admin" || u.role === "super_admin") || teamUsers[0] || null;
+}
+
+function canUserSeeThread(user: User, thread: MuseMailThread): boolean {
+  if (isSupervisorRole(user.role)) {
+    return user.role === "super_admin" || !thread.teamId || thread.teamId === user.teamId;
+  }
+  if (thread.ownerId && thread.ownerId === user.id) return true;
+  const box = thread.mailbox.toLowerCase();
+  if (!box) return false;
+  return (
+    user.email.toLowerCase() === box ||
+    (user.outboundEmail || "").toLowerCase() === box ||
+    (user.smtpUser || "").toLowerCase() === box ||
+    (user.imapUser || "").toLowerCase() === box
+  );
+}
+
+interface RawMuseEventInput {
+  mailbox?: string;
+  accountEmail?: string;
+  direction?: string;
+  type?: string;
+  externalMessageId?: string;
+  messageId?: string;
+  message_id?: string;
+  externalThreadId?: string;
+  threadId?: string;
+  thread_id?: string;
+  customerEmail?: string;
+  customer_email?: string;
+  customerName?: string;
+  customer_name?: string;
+  company?: string;
+  country?: string;
+  fromEmail?: string;
+  from_email?: string;
+  from?: string;
+  fromName?: string;
+  from_name?: string;
+  toEmail?: string;
+  to_email?: string;
+  to?: string;
+  cc?: string[] | string;
+  subject?: string;
+  bodyText?: string;
+  body_text?: string;
+  body?: string;
+  text?: string;
+  content?: string;
+  bodyHtml?: string;
+  body_html?: string;
+  html?: string;
+  museRuleName?: string;
+  muse_rule_name?: string;
+  ruleName?: string;
+  rule?: string;
+  museDecision?: string;
+  muse_decision?: string;
+  decision?: string;
+  reason?: string;
+  sentAt?: string;
+  sent_at?: string;
+  timestamp?: string;
+  meta?: Record<string, unknown>;
+}
+
+async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhookConfig) {
+  const repo = getMuseMailRepository();
+  const store = getStore();
+  const teamId = config.defaultTeamId || store.users[0]?.teamId || "team_export";
+
+  const direction = normalizeDirection(raw.direction ?? raw.type);
+  const fromEmail = cleanEmail(raw.fromEmail ?? raw.from_email ?? raw.from);
+  const toEmail = cleanEmail(raw.toEmail ?? raw.to_email ?? raw.to);
+  const explicitMailbox = cleanEmail(raw.mailbox ?? raw.accountEmail);
+  const explicitCustomer = cleanEmail(raw.customerEmail ?? raw.customer_email);
+
+  const mailbox = explicitMailbox || (direction === "inbound" ? toEmail : fromEmail) || toEmail || fromEmail;
+  const customerEmail = explicitCustomer || (direction === "inbound" ? fromEmail : toEmail);
+
+  if (!customerEmail) {
+    throw new Error("缺少有效的客户邮箱地址（customerEmail / from / to）");
+  }
+
+  const externalMessageId = String(raw.externalMessageId ?? raw.messageId ?? raw.message_id ?? "").trim();
+  if (externalMessageId) {
+    const existingMsg = await repo.findMessageByExternalId(teamId, externalMessageId);
+    if (existingMsg) {
+      const existingThread = await repo.getThreadById(existingMsg.threadId);
+      return { duplicated: true, thread: existingThread, message: existingMsg };
+    }
+  }
+
+  const now = new Date().toISOString();
+  const sentAtRaw = String(raw.sentAt ?? raw.sent_at ?? raw.timestamp ?? "").trim();
+  const sentAt = sentAtRaw && !Number.isNaN(Date.parse(sentAtRaw)) ? new Date(sentAtRaw).toISOString() : now;
+  const subject = String(raw.subject || "(无主题)").trim();
+  const bodyText = String(raw.bodyText ?? raw.body_text ?? raw.body ?? raw.text ?? raw.content ?? "").trim();
+  const bodyHtml = String(raw.bodyHtml ?? raw.body_html ?? raw.html ?? "").trim();
+  const snippet = (bodyText || subject).replace(/\s+/g, " ").trim().slice(0, 260);
+
+  let thread = await repo.findThreadByCustomerEmail(teamId, customerEmail, mailbox);
+  const owner = resolveOwnerByMailbox(teamId, mailbox);
+
+  // 自动匹配现有客户或线索
+  const matchedCustomer = store.customers.find(
+    (c) => c.teamId === teamId && (c.email || "").trim().toLowerCase() === customerEmail
+  );
+  let matchedLead = store.leads.find(
+    (l) => l.teamId === teamId && !l.deletedAt && (l.email || "").trim().toLowerCase() === customerEmail
+  );
+
+  // 新陌生客户自动建线索（仅当开启 autoCreateLead 且尚无客户/线索）
+  if (!matchedCustomer && !matchedLead && config.autoCreateLead && owner) {
+    const domain = extractDomain(customerEmail);
+    const derivedCompany =
+      String(raw.company || "").trim() ||
+      (domain && !/(gmail|yahoo|hotmail|outlook|icloud|qq|163|126|live|proton)\./i.test(domain) ? domain : customerEmail);
+    const newLead: Lead = {
+      id: `lead_muse_${randomUUID().slice(0, 8)}`,
+      company: derivedCompany,
+      contact: String(raw.customerName ?? raw.customer_name ?? raw.fromName ?? raw.from_name ?? "").trim() || customerEmail.split("@")[0],
+      country: String(raw.country || "").trim() || "待确认",
+      email: customerEmail,
+      phone: "",
+      wechat: "",
+      source: `Muse 邮件 (${mailbox || "默认邮箱"})`,
+      sourceType: "inbound",
+      sourceChannel: "muse_mail",
+      sourceCampaign: String(raw.museRuleName ?? raw.muse_rule_name ?? raw.ruleName ?? raw.rule ?? "").trim(),
+      externalId: externalMessageId,
+      sourceUrl: "",
+      intent: "中",
+      stage: "新线索",
+      status: "new",
+      ownerId: owner.id,
+      teamId,
+      estimatedAmount: 0,
+      nextFollowAt: "",
+      lastActivityAt: sentAt,
+      remark: `[Muse 自动建档] 首封主题：${subject}`,
+      inquiryContent: bodyText.slice(0, 1200),
+      convertedCustomerId: "",
+      convertedDealId: "",
+      createdAt: now
+    };
+    store.leads.unshift(newLead);
+    matchedLead = newLead;
+    await store.persist().catch(() => undefined);
+  }
+
+  if (!thread) {
+    const domain = extractDomain(customerEmail);
+    thread = {
+      id: `mth_${randomUUID().slice(0, 12)}`,
+      teamId,
+      mailbox,
+      customerEmail,
+      customerDomain: domain,
+      customerName:
+        String(raw.customerName ?? raw.customer_name ?? (direction === "inbound" ? raw.fromName ?? raw.from_name : "") ?? "").trim() ||
+        matchedCustomer?.contact ||
+        matchedLead?.contact ||
+        customerEmail.split("@")[0],
+      company:
+        String(raw.company || "").trim() ||
+        matchedCustomer?.company ||
+        matchedLead?.company ||
+        domain ||
+        customerEmail,
+      country: String(raw.country || "").trim() || matchedCustomer?.country || matchedLead?.country || "",
+      customerId: matchedCustomer?.id || "",
+      leadId: matchedLead?.id || "",
+      ownerId: matchedCustomer?.ownerId || matchedLead?.ownerId || owner?.id || "",
+      ownerName:
+        store.users.find((u) => u.id === (matchedCustomer?.ownerId || matchedLead?.ownerId || owner?.id))?.name ||
+        owner?.name ||
+        "",
+      takeoverStatus: "ai_active",
+      takeoverBy: "",
+      takeoverAt: "",
+      takeoverReason: "",
+      subjectLatest: subject,
+      snippetLatest: snippet,
+      lastDirection: direction,
+      lastMessageAt: sentAt,
+      messageCount: 0,
+      inboundCount: 0,
+      museReplyCount: 0,
+      humanReplyCount: 0,
+      unreadCount: 0,
+      intentGrade: "",
+      stageLabel: matchedCustomer?.stage || matchedLead?.stage || "新询盘",
+      aiAnalysis: null,
+      aiAnalyzedAt: "",
+      createdAt: now,
+      updatedAt: now
+    };
+  } else {
+    if (!thread.customerId && matchedCustomer?.id) thread.customerId = matchedCustomer.id;
+    if (!thread.leadId && matchedLead?.id) thread.leadId = matchedLead.id;
+    if (!thread.company && raw.company) thread.company = String(raw.company).trim();
+    if (!thread.country && raw.country) thread.country = String(raw.country).trim();
+  }
+
+  const ccList = Array.isArray(raw.cc)
+    ? raw.cc.map(cleanEmail).filter(Boolean)
+    : typeof raw.cc === "string"
+      ? raw.cc.split(/[,;]/).map(cleanEmail).filter(Boolean)
+      : [];
+
+  const message: MuseMailMessage = {
+    id: `mmsg_${randomUUID().slice(0, 12)}`,
+    threadId: thread.id,
+    teamId,
+    mailbox: mailbox || thread.mailbox,
+    externalMessageId,
+    externalThreadId: String(raw.externalThreadId ?? raw.threadId ?? raw.thread_id ?? "").trim(),
+    direction,
+    fromEmail: fromEmail || (direction === "inbound" ? customerEmail : mailbox),
+    fromName: String(raw.fromName ?? raw.from_name ?? "").trim(),
+    toEmail: toEmail || (direction === "inbound" ? mailbox : customerEmail),
+    ccEmails: ccList,
+    subject,
+    bodyText,
+    bodyHtml,
+    museRuleName: String(raw.museRuleName ?? raw.muse_rule_name ?? raw.ruleName ?? raw.rule ?? "").trim(),
+    museDecision: String(raw.museDecision ?? raw.muse_decision ?? raw.decision ?? raw.reason ?? "").trim(),
+    museRawMeta: raw.meta && typeof raw.meta === "object" ? raw.meta : undefined,
+    sentAt,
+    createdAt: now
+  };
+
+  await repo.insertMessage(message);
+
+  thread.messageCount += 1;
+  if (direction === "inbound") {
+    thread.inboundCount += 1;
+    thread.unreadCount += 1;
+  } else if (direction === "outbound_muse") {
+    thread.museReplyCount += 1;
+  } else if (direction === "outbound_human") {
+    thread.humanReplyCount += 1;
+    // 人工亲自回复时自动切换为人工接管，防止 Muse 继续插嘴
+    if (thread.takeoverStatus === "ai_active") {
+      thread.takeoverStatus = "human_takeover";
+      thread.takeoverBy = message.fromName || message.fromEmail || "业务员";
+      thread.takeoverAt = now;
+      thread.takeoverReason = "业务员已人工回复，自动暂停 Muse 回复";
+    }
+  }
+
+  if (sentAt >= thread.lastMessageAt) {
+    thread.subjectLatest = subject;
+    thread.snippetLatest = snippet;
+    thread.lastDirection = direction;
+    thread.lastMessageAt = sentAt;
+  }
+  thread.updatedAt = now;
+
+  // 写入客户或线索跟进时间线（轻量摘要）
+  const activityPrefix =
+    direction === "inbound"
+      ? "[Muse监控·客户来信]"
+      : direction === "outbound_muse"
+        ? `[Muse自动回复${message.museRuleName ? `·${message.museRuleName}` : ""}]`
+        : direction === "outbound_human"
+          ? "[业务员邮件回复]"
+          : "[Muse草稿]";
+  const activityText = `${activityPrefix} 主题：${subject}\n摘要：${snippet}`;
+  const operatorId = thread.ownerId || owner?.id || store.users[0]?.id || "system";
+
+  if (thread.customerId) {
+    store.customerActivities.unshift({
+      id: `ca_muse_${randomUUID().slice(0, 8)}`,
+      customerId: thread.customerId,
+      type: "email",
+      content: activityText,
+      operatorId,
+      nextReminder: "",
+      createdAt: sentAt
+    });
+    await store.persist().catch(() => undefined);
+  } else if (thread.leadId) {
+    store.leadActivities.unshift({
+      id: `la_muse_${randomUUID().slice(0, 8)}`,
+      leadId: thread.leadId,
+      type: "email",
+      content: activityText,
+      operatorId,
+      nextFollowAt: "",
+      createdAt: sentAt
+    });
+    const leadRef = store.leads.find((l) => l.id === thread.leadId);
+    if (leadRef) leadRef.lastActivityAt = sentAt;
+    await store.persist().catch(() => undefined);
+  }
+
+  await repo.upsertThread(thread);
+
+  // 自动异步刷新多封往来邮件的 AI 客户分析（不阻塞 Muse Webhook 返回）
+  if (config.autoAnalyzeOnNewMessage) {
+    const threadIdToAnalyze = thread.id;
+    setImmediate(async () => {
+      try {
+        const latestThread = await repo.getThreadById(threadIdToAnalyze);
+        if (!latestThread) return;
+        const allMsgs = await repo.listMessagesByThread(threadIdToAnalyze);
+        const analysis = await analyzeMuseMailThread(latestThread, allMsgs);
+        latestThread.aiAnalysis = analysis;
+        latestThread.intentGrade = analysis.intentGrade;
+        latestThread.stageLabel = analysis.stage;
+        latestThread.aiAnalyzedAt = analysis.updatedAt;
+        latestThread.updatedAt = new Date().toISOString();
+        await repo.upsertThread(latestThread);
+      } catch {
+        // 异步分析失败不影响主入库流程
+      }
+    });
+  }
+
+  return { duplicated: false, thread, message };
+}
+
+export function registerMuseMailRoutes(app: Express) {
+  // =========================================================================
+  // 一、供 Muse 外部系统直接调用的 HTTP API（Header: X-Muse-Token）
+  // =========================================================================
+
+  app.post("/api/muse/events", asyncRoute(async (req: Request, res: Response) => {
+    const auth = await verifyMuseWebhookAuth(req);
+    if (!auth.ok) {
+      res.status(401).json({ ok: false, message: "Muse Webhook 鉴权失败，请检查 X-Muse-Token" });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const rawList: RawMuseEventInput[] = Array.isArray(body?.events)
+      ? (body.events as RawMuseEventInput[])
+      : [body as RawMuseEventInput];
+
+    const results: Array<{
+      index: number;
+      ok: boolean;
+      duplicated?: boolean;
+      threadId?: string;
+      messageId?: string;
+      error?: string;
+    }> = [];
+
+    for (let i = 0; i < rawList.length; i++) {
+      try {
+        const out = await ingestSingleMuseEvent(rawList[i], auth.config);
+        results.push({
+          index: i,
+          ok: true,
+          duplicated: out.duplicated,
+          threadId: out.thread?.id,
+          messageId: out.message?.id
+        });
+      } catch (err) {
+        results.push({
+          index: i,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }
+
+    const successCount = results.filter((r) => r.ok).length;
+    res.json({
+      ok: successCount > 0 || rawList.length === 0,
+      received: rawList.length,
+      succeeded: successCount,
+      results
+    });
+  }));
+
+  app.get("/api/muse/policy", asyncRoute(async (req: Request, res: Response) => {
+    const auth = await verifyMuseWebhookAuth(req);
+    if (!auth.ok) {
+      res.status(401).json({ ok: false, message: "Muse Webhook 鉴权失败，请检查 X-Muse-Token" });
+      return;
+    }
+
+    const customerEmail = cleanEmail(req.query.customerEmail ?? req.query.email);
+    const mailbox = cleanEmail(req.query.mailbox);
+    if (!customerEmail) {
+      res.status(400).json({ ok: false, message: "请提供 customerEmail 参数" });
+      return;
+    }
+
+    const repo = getMuseMailRepository();
+    const store = getStore();
+    const teamId = auth.config.defaultTeamId || store.users[0]?.teamId || "team_export";
+    const thread = await repo.findThreadByCustomerEmail(teamId, customerEmail, mailbox);
+
+    const allowAutoReply = !thread || thread.takeoverStatus === "ai_active";
+    const recentQuotes = store.quickQuoteRecords.filter(
+      (q) => q.teamId === teamId && (q.email || "").trim().toLowerCase() === customerEmail
+    );
+
+    res.json({
+      ok: true,
+      customerEmail,
+      allowAutoReply,
+      takeoverStatus: thread?.takeoverStatus || "ai_active",
+      takeoverReason: thread?.takeoverReason || "",
+      threadId: thread?.id || "",
+      customerContext: {
+        company: thread?.company || "",
+        contact: thread?.customerName || "",
+        ownerName: thread?.ownerName || "",
+        stage: thread?.stageLabel || "",
+        intentGrade: thread?.intentGrade || "",
+        messageCount: thread?.messageCount || 0,
+        recentQuotesCount: recentQuotes.length,
+        aiSummary: thread?.aiAnalysis?.summary || "",
+        museCommitments: thread?.aiAnalysis?.museCommitments || []
+      }
+    });
+  }));
+
+  // =========================================================================
+  // 二、供 CRM 内部白盒看板调用的接口（主管/管理员公开全部，业务员看自己）
+  // =========================================================================
+
+  app.get("/api/muse-mail/overview", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const allTeamThreads = await repo.listThreads(user.teamId);
+    const visible = allTeamThreads.filter((t) => canUserSeeThread(user, t));
+
+    const mailboxFilter = String(req.query.mailbox || "").trim().toLowerCase();
+    const statusFilter = String(req.query.status || "").trim();
+    const gradeFilter = String(req.query.grade || "").trim().toUpperCase();
+    const q = String(req.query.q || "").trim().toLowerCase();
+
+    const filtered = visible.filter((t) => {
+      if (mailboxFilter && t.mailbox.toLowerCase() !== mailboxFilter) return false;
+      if (statusFilter && t.takeoverStatus !== statusFilter) return false;
+      if (gradeFilter && t.intentGrade !== gradeFilter) return false;
+      if (q) {
+        const hay = `${t.company} ${t.customerName} ${t.customerEmail} ${t.subjectLatest} ${t.snippetLatest} ${t.mailbox}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const mailboxes = [...new Set(visible.map((t) => t.mailbox).filter(Boolean))].sort();
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const stats = {
+      totalThreads: visible.length,
+      todayActive: visible.filter((t) => t.lastMessageAt.startsWith(todayPrefix)).length,
+      gradeACount: visible.filter((t) => t.intentGrade === "A").length,
+      suggestTakeoverCount: visible.filter((t) => t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover).length,
+      humanTakeoverCount: visible.filter((t) => t.takeoverStatus === "human_takeover").length,
+      totalMuseReplies: visible.reduce((sum, t) => sum + t.museReplyCount, 0)
+    };
+
+    res.json({
+      isSupervisor: isSupervisorRole(user.role),
+      stats,
+      mailboxes,
+      threads: filtered
+    });
+  }));
+
+  app.get("/api/muse-mail/threads/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权查看该邮箱会话" }); return; }
+
+    const messages = await repo.listMessagesByThread(thread.id);
+    if (thread.unreadCount > 0) {
+      thread.unreadCount = 0;
+      await repo.upsertThread(thread);
+    }
+
+    res.json({ thread, messages });
+  }));
+
+  app.post("/api/muse-mail/threads/:id/analyze", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权操作该会话" }); return; }
+
+    const messages = await repo.listMessagesByThread(thread.id);
+    const analysis = await analyzeMuseMailThread(thread, messages);
+    thread.aiAnalysis = analysis;
+    thread.intentGrade = analysis.intentGrade;
+    thread.stageLabel = analysis.stage;
+    thread.aiAnalyzedAt = analysis.updatedAt;
+    thread.updatedAt = new Date().toISOString();
+    await repo.upsertThread(thread);
+
+    res.json({ thread, analysis });
+  }));
+
+  app.patch("/api/muse-mail/threads/:id/takeover", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权操作该会话" }); return; }
+
+    const nextStatus = String(req.body?.status || "").trim() as MuseTakeoverStatus;
+    if (!["ai_active", "human_takeover", "paused"].includes(nextStatus)) {
+      res.status(400).json({ message: "无效的接管状态" });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    thread.takeoverStatus = nextStatus;
+    thread.takeoverBy = user.name;
+    thread.takeoverAt = now;
+    thread.takeoverReason = String(req.body?.reason || "").trim() || (
+      nextStatus === "human_takeover" ? `${user.name} 已手动接管，暂停 Muse 自动回复` :
+      nextStatus === "paused" ? `${user.name} 已暂停自动回复` :
+      `${user.name} 已恢复 Muse 自动回复`
+    );
+    thread.updatedAt = now;
+    await repo.upsertThread(thread);
+
+    res.json({ thread });
+  }));
+
+  app.post("/api/muse-mail/threads/:id/note", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权操作该会话" }); return; }
+
+    const content = String(req.body?.content || "").trim();
+    if (!content) { res.status(400).json({ message: "请输入回复/跟进记录内容" }); return; }
+
+    const now = new Date().toISOString();
+    const msg: MuseMailMessage = {
+      id: `mmsg_${randomUUID().slice(0, 12)}`,
+      threadId: thread.id,
+      teamId: thread.teamId,
+      mailbox: thread.mailbox,
+      externalMessageId: "",
+      externalThreadId: "",
+      direction: "outbound_human",
+      fromEmail: user.outboundEmail || user.email,
+      fromName: user.name,
+      toEmail: thread.customerEmail,
+      ccEmails: [],
+      subject: `Re: ${thread.subjectLatest}`,
+      bodyText: content,
+      bodyHtml: "",
+      museRuleName: "",
+      museDecision: "业务员在 CRM 登记人工跟进/回信",
+      sentAt: now,
+      createdAt: now
+    };
+    await repo.insertMessage(msg);
+
+    thread.messageCount += 1;
+    thread.humanReplyCount += 1;
+    thread.lastDirection = "outbound_human";
+    thread.lastMessageAt = now;
+    thread.snippetLatest = content.replace(/\s+/g, " ").slice(0, 260);
+    if (thread.takeoverStatus === "ai_active") {
+      thread.takeoverStatus = "human_takeover";
+      thread.takeoverBy = user.name;
+      thread.takeoverAt = now;
+      thread.takeoverReason = `${user.name} 已在 CRM 介入跟进`;
+    }
+    thread.updatedAt = now;
+    await repo.upsertThread(thread);
+
+    const messages = await repo.listMessagesByThread(thread.id);
+    res.json({ thread, message: msg, messages });
+  }));
+
+  app.get("/api/muse-mail/config", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可查看 Muse 接入配置" });
+      return;
+    }
+    const config = await getOrInitMuseConfig();
+    res.json({ config });
+  }));
+
+  app.put("/api/muse-mail/config", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可修改 Muse 接入配置" });
+      return;
+    }
+    const current = await getOrInitMuseConfig();
+    const next: MuseWebhookConfig = {
+      ...current,
+      autoCreateLead: typeof req.body?.autoCreateLead === "boolean" ? req.body.autoCreateLead : current.autoCreateLead,
+      autoAnalyzeOnNewMessage: typeof req.body?.autoAnalyzeOnNewMessage === "boolean" ? req.body.autoAnalyzeOnNewMessage : current.autoAnalyzeOnNewMessage,
+      updatedAt: new Date().toISOString()
+    };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ config: next });
+  }));
+
+  app.post("/api/muse-mail/config/rotate-token", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可重置密钥" });
+      return;
+    }
+    const current = await getOrInitMuseConfig();
+    const next: MuseWebhookConfig = {
+      ...current,
+      webhookSecret: `muse_${randomBytes(20).toString("hex")}`,
+      updatedAt: new Date().toISOString()
+    };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ config: next });
+  }));
+
+  app.post("/api/muse-mail/simulate", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可运行模拟联调" });
+      return;
+    }
+
+    const config = await getOrInitMuseConfig();
+    const tag = Date.now().toString().slice(-4);
+    const customerEmail = `buyer.${tag}@euro3dprint.de`;
+    const mailbox = user.outboundEmail || user.email || "sales@company.com";
+    const t0 = Date.now() - 3600_000 * 5;
+
+    const sampleEvents: RawMuseEventInput[] = [
+      {
+        mailbox,
+        direction: "inbound",
+        externalMessageId: `sim-${tag}-1`,
+        customerEmail,
+        customerName: "Lukas Weber",
+        company: "Euro3D Print GmbH",
+        country: "Germany",
+        fromEmail: customerEmail,
+        fromName: "Lukas Weber",
+        toEmail: mailbox,
+        subject: "Inquiry: PLA+ & PETG 1.75mm 1kg Spool (500 spools)",
+        bodyText: "Hi team, we are a 3D printing distributor in Munich, Germany. Looking for 300 spools of PLA+ (Black/White/Grey) and 200 spools of PETG 1.75mm 1kg. Could you share FOB Shenzhen / DDP Munich prices, MOQ and RoHS certificates?",
+        sentAt: new Date(t0).toISOString()
+      },
+      {
+        mailbox,
+        direction: "outbound_muse",
+        externalMessageId: `sim-${tag}-2`,
+        customerEmail,
+        customerName: "Lukas Weber",
+        company: "Euro3D Print GmbH",
+        country: "Germany",
+        fromEmail: mailbox,
+        fromName: "Muse Auto-Reply",
+        toEmail: customerEmail,
+        subject: "Re: Inquiry: PLA+ & PETG 1.75mm 1kg Spool (500 spools)",
+        bodyText: "Dear Lukas, thanks for reaching out! We are a direct 3D filament factory with RoHS/REACH/CE certificates. For 500 spools, indicative FOB price is around $6.20/spool for PLA+ and $6.80/spool for PETG. We also offer 2 free sample spools (freight collect). Would you like to test samples first?",
+        museRuleName: "新询盘首响·标准产品报价规则",
+        museDecision: "识别为欧洲 B2B 分销商询盘，自动回复参考价与 2 卷免费样品政策",
+        sentAt: new Date(t0 + 600_000).toISOString()
+      },
+      {
+        mailbox,
+        direction: "inbound",
+        externalMessageId: `sim-${tag}-3`,
+        customerEmail,
+        customerName: "Lukas Weber",
+        company: "Euro3D Print GmbH",
+        country: "Germany",
+        fromEmail: customerEmail,
+        fromName: "Lukas Weber",
+        toEmail: mailbox,
+        subject: "Re: Inquiry: PLA+ & PETG 1.75mm 1kg Spool (500 spools)",
+        bodyText: "Thanks for the quick reply! Our current supplier offers $5.85 FOB for PLA+. If you can match $5.90 DDP Munich or $5.75 FOB with custom color box OEM, we can place a 1,000-spool trial order next week. Please send formal PI and lead time.",
+        sentAt: new Date(t0 + 7200_000).toISOString()
+      }
+    ];
+
+    let threadId = "";
+    for (const ev of sampleEvents) {
+      const out = await ingestSingleMuseEvent(ev, { ...config, autoAnalyzeOnNewMessage: false });
+      if (out.thread?.id) threadId = out.thread.id;
+    }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(threadId);
+    if (thread) {
+      const allMsgs = await repo.listMessagesByThread(thread.id);
+      const analysis = await analyzeMuseMailThread(thread, allMsgs);
+      thread.aiAnalysis = analysis;
+      thread.intentGrade = analysis.intentGrade;
+      thread.stageLabel = analysis.stage;
+      thread.aiAnalyzedAt = analysis.updatedAt;
+      await repo.upsertThread(thread);
+    }
+
+    res.json({ ok: true, threadId, thread });
+  }));
+}

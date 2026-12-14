@@ -108,3 +108,14 @@ export type { ProspectExecutionAttempt, ProspectExecutionAttemptStatus, Prospect
 // === CUSTOM START: quick-quote ===
 export type { QuickQuoteLineItem, QuickQuoteRecord, QuickQuoteStatus, QuickQuoteTeamRules } from "./types/quick-quote.js";
 // === CUSTOM END: quick-quote ===
+// === CUSTOM START: muse-mail ===
+export type {
+  MuseIntentGrade,
+  MuseMailDirection,
+  MuseMailMessage,
+  MuseMailThread,
+  MuseTakeoverStatus,
+  MuseThreadAiAnalysis,
+  MuseWebhookConfig
+} from "./types/muse-mail.js";
+// === CUSTOM END: muse-mail ===

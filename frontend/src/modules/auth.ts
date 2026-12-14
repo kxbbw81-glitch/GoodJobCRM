@@ -292,6 +292,7 @@ export const viewPermissionRequirements: Record<string, string> = {
   wecom: "communication.read",
   pipeline: "deal.read",
   "quick-quote": "document.read",
+  "muse-mail": "communication.read",
   documents: "document.read",
   "file-center": "training.read",
   commission: "commission.read",

@@ -161,6 +161,9 @@ import {
 } from "./modules/navigation";
 import { disposeContainerLoad, renderContainerLoad } from "./modules/container-load";
 import { renderQuickQuote } from "./modules/quick-quote";
+// === CUSTOM START: muse-mail ===
+import { renderMuseMail } from "./modules/muse-mail";
+// === CUSTOM END: muse-mail ===
 import { renderEmailReturnFlow } from "./modules/email-return-flow";
 import { isMailSectionView, loadMailCenter } from "./modules/view-chunks";
 import { isSocialSectionView, loadSocialDouyin } from "./modules/view-chunks";
@@ -4781,6 +4784,11 @@ export function activateNavView(view: string, after?: () => void) {
   if (view === "quick-quote") {
     renderQuickQuote();
   }
+  // === CUSTOM START: muse-mail ===
+  if (view === "muse-mail") {
+    void renderMuseMail();
+  }
+  // === CUSTOM END: muse-mail ===
   if (view === "ai-agent") {
     withAgent((m) => {
       m.renderAgent(state.agentRun);

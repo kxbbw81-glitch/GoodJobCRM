@@ -1,0 +1,394 @@
+// === CUSTOM: Muse Mail MySQL Schema & Repository (with Memory Fallback) ===
+import type mysql from "mysql2/promise";
+import type {
+  MuseIntentGrade,
+  MuseMailDirection,
+  MuseMailMessage,
+  MuseMailThread,
+  MuseTakeoverStatus,
+  MuseThreadAiAnalysis
+} from "../types.js";
+import { mysqlDate } from "./sync/provider.js";
+import { parseJsonObjectSafe } from "./quick-quote.js";
+
+async function queryRows<T = Record<string, any>>(
+  pool: mysql.Pool,
+  sql: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  const [result] = await pool.query<mysql.RowDataPacket[]>(sql, params);
+  return result as unknown as T[];
+}
+
+export async function ensureMuseMailSchema(pool: mysql.Pool): Promise<void> {
+  await pool.query(`CREATE TABLE IF NOT EXISTS muse_mail_threads (
+    id VARCHAR(64) PRIMARY KEY,
+    team_id VARCHAR(64) NOT NULL DEFAULT 'team_export',
+    mailbox VARCHAR(160) NOT NULL DEFAULT '',
+    customer_email VARCHAR(160) NOT NULL,
+    customer_domain VARCHAR(120) NOT NULL DEFAULT '',
+    customer_name VARCHAR(120) NOT NULL DEFAULT '',
+    company VARCHAR(200) NOT NULL DEFAULT '',
+    country VARCHAR(80) NOT NULL DEFAULT '',
+    customer_id VARCHAR(64) NOT NULL DEFAULT '',
+    lead_id VARCHAR(64) NOT NULL DEFAULT '',
+    owner_id VARCHAR(64) NOT NULL DEFAULT '',
+    owner_name VARCHAR(100) NOT NULL DEFAULT '',
+    takeover_status VARCHAR(24) NOT NULL DEFAULT 'ai_active',
+    takeover_by VARCHAR(100) NOT NULL DEFAULT '',
+    takeover_at DATETIME(3) NULL,
+    takeover_reason VARCHAR(500) NOT NULL DEFAULT '',
+    subject_latest VARCHAR(300) NOT NULL DEFAULT '',
+    snippet_latest VARCHAR(500) NOT NULL DEFAULT '',
+    last_direction VARCHAR(24) NOT NULL DEFAULT 'inbound',
+    last_message_at DATETIME(3) NOT NULL,
+    message_count INT NOT NULL DEFAULT 0,
+    inbound_count INT NOT NULL DEFAULT 0,
+    muse_reply_count INT NOT NULL DEFAULT 0,
+    human_reply_count INT NOT NULL DEFAULT 0,
+    unread_count INT NOT NULL DEFAULT 0,
+    intent_grade VARCHAR(8) NOT NULL DEFAULT '',
+    stage_label VARCHAR(80) NOT NULL DEFAULT '',
+    ai_analysis_json JSON NULL,
+    ai_analyzed_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    INDEX idx_muse_thread_team_last(team_id, last_message_at),
+    INDEX idx_muse_thread_customer_email(team_id, customer_email),
+    INDEX idx_muse_thread_mailbox(team_id, mailbox),
+    INDEX idx_muse_thread_owner(owner_id)
+  )`);
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS muse_mail_messages (
+    id VARCHAR(64) PRIMARY KEY,
+    thread_id VARCHAR(64) NOT NULL,
+    team_id VARCHAR(64) NOT NULL DEFAULT 'team_export',
+    mailbox VARCHAR(160) NOT NULL DEFAULT '',
+    external_message_id VARCHAR(200) NOT NULL DEFAULT '',
+    external_thread_id VARCHAR(200) NOT NULL DEFAULT '',
+    direction VARCHAR(24) NOT NULL DEFAULT 'inbound',
+    from_email VARCHAR(160) NOT NULL DEFAULT '',
+    from_name VARCHAR(120) NOT NULL DEFAULT '',
+    to_email VARCHAR(160) NOT NULL DEFAULT '',
+    cc_emails_json JSON NULL,
+    subject VARCHAR(300) NOT NULL DEFAULT '',
+    body_text MEDIUMTEXT,
+    body_html MEDIUMTEXT,
+    muse_rule_name VARCHAR(200) NOT NULL DEFAULT '',
+    muse_decision TEXT,
+    muse_raw_meta_json JSON NULL,
+    sent_at DATETIME(3) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    INDEX idx_muse_msg_thread_sent(thread_id, sent_at),
+    INDEX idx_muse_msg_ext_id(team_id, external_message_id)
+  )`);
+}
+
+function iso(value: unknown): string {
+  if (!value) return "";
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}
+
+function mapThreadRow(row: Record<string, any>): MuseMailThread {
+  return {
+    id: String(row.id),
+    teamId: String(row.team_id || "team_export"),
+    mailbox: String(row.mailbox || ""),
+    customerEmail: String(row.customer_email || ""),
+    customerDomain: String(row.customer_domain || ""),
+    customerName: String(row.customer_name || ""),
+    company: String(row.company || ""),
+    country: String(row.country || ""),
+    customerId: String(row.customer_id || ""),
+    leadId: String(row.lead_id || ""),
+    ownerId: String(row.owner_id || ""),
+    ownerName: String(row.owner_name || ""),
+    takeoverStatus: (row.takeover_status || "ai_active") as MuseTakeoverStatus,
+    takeoverBy: String(row.takeover_by || ""),
+    takeoverAt: iso(row.takeover_at),
+    takeoverReason: String(row.takeover_reason || ""),
+    subjectLatest: String(row.subject_latest || ""),
+    snippetLatest: String(row.snippet_latest || ""),
+    lastDirection: (row.last_direction || "inbound") as MuseMailDirection,
+    lastMessageAt: iso(row.last_message_at) || new Date().toISOString(),
+    messageCount: Number(row.message_count ?? 0),
+    inboundCount: Number(row.inbound_count ?? 0),
+    museReplyCount: Number(row.muse_reply_count ?? 0),
+    humanReplyCount: Number(row.human_reply_count ?? 0),
+    unreadCount: Number(row.unread_count ?? 0),
+    intentGrade: (row.intent_grade || "") as MuseIntentGrade,
+    stageLabel: String(row.stage_label || ""),
+    aiAnalysis: row.ai_analysis_json
+      ? parseJsonObjectSafe<MuseThreadAiAnalysis | null>(row.ai_analysis_json, null)
+      : null,
+    aiAnalyzedAt: iso(row.ai_analyzed_at),
+    createdAt: iso(row.created_at) || new Date().toISOString(),
+    updatedAt: iso(row.updated_at) || new Date().toISOString()
+  };
+}
+
+function mapMessageRow(row: Record<string, any>): MuseMailMessage {
+  return {
+    id: String(row.id),
+    threadId: String(row.thread_id),
+    teamId: String(row.team_id || "team_export"),
+    mailbox: String(row.mailbox || ""),
+    externalMessageId: String(row.external_message_id || ""),
+    externalThreadId: String(row.external_thread_id || ""),
+    direction: (row.direction || "inbound") as MuseMailDirection,
+    fromEmail: String(row.from_email || ""),
+    fromName: String(row.from_name || ""),
+    toEmail: String(row.to_email || ""),
+    ccEmails: parseJsonObjectSafe<string[]>(row.cc_emails_json, []),
+    subject: String(row.subject || ""),
+    bodyText: String(row.body_text || ""),
+    bodyHtml: String(row.body_html || ""),
+    museRuleName: String(row.muse_rule_name || ""),
+    museDecision: String(row.muse_decision || ""),
+    museRawMeta: row.muse_raw_meta_json
+      ? parseJsonObjectSafe<Record<string, unknown> | undefined>(row.muse_raw_meta_json, undefined)
+      : undefined,
+    sentAt: iso(row.sent_at) || new Date().toISOString(),
+    createdAt: iso(row.created_at) || new Date().toISOString()
+  };
+}
+
+export interface MuseMailRepository {
+  listThreads(teamId: string): Promise<MuseMailThread[]>;
+  getThreadById(id: string): Promise<MuseMailThread | null>;
+  findThreadByCustomerEmail(teamId: string, customerEmail: string, mailbox?: string): Promise<MuseMailThread | null>;
+  upsertThread(thread: MuseMailThread): Promise<void>;
+  listMessagesByThread(threadId: string): Promise<MuseMailMessage[]>;
+  findMessageByExternalId(teamId: string, externalMessageId: string): Promise<MuseMailMessage | null>;
+  insertMessage(message: MuseMailMessage): Promise<void>;
+}
+
+class MysqlMuseMailRepository implements MuseMailRepository {
+  constructor(private readonly pool: mysql.Pool) {}
+
+  async listThreads(teamId: string): Promise<MuseMailThread[]> {
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_threads WHERE team_id = ? ORDER BY last_message_at DESC LIMIT 500",
+      [teamId]
+    );
+    return stored.map(mapThreadRow);
+  }
+
+  async getThreadById(id: string): Promise<MuseMailThread | null> {
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_threads WHERE id = ? LIMIT 1",
+      [id]
+    );
+    return stored.length ? mapThreadRow(stored[0]) : null;
+  }
+
+  async findThreadByCustomerEmail(teamId: string, customerEmail: string, mailbox?: string): Promise<MuseMailThread | null> {
+    const normalizedEmail = customerEmail.trim().toLowerCase();
+    const normalizedMailbox = String(mailbox || "").trim().toLowerCase();
+    if (normalizedMailbox) {
+      const exact = await queryRows<Record<string, any>>(
+        this.pool,
+        "SELECT * FROM muse_mail_threads WHERE team_id = ? AND LOWER(customer_email) = ? AND LOWER(mailbox) = ? ORDER BY last_message_at DESC LIMIT 1",
+        [teamId, normalizedEmail, normalizedMailbox]
+      );
+      if (exact.length) return mapThreadRow(exact[0]);
+    }
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_threads WHERE team_id = ? AND LOWER(customer_email) = ? ORDER BY last_message_at DESC LIMIT 1",
+      [teamId, normalizedEmail]
+    );
+    return stored.length ? mapThreadRow(stored[0]) : null;
+  }
+
+  async upsertThread(thread: MuseMailThread): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO muse_mail_threads (
+        id, team_id, mailbox, customer_email, customer_domain, customer_name, company, country,
+        customer_id, lead_id, owner_id, owner_name, takeover_status, takeover_by, takeover_at, takeover_reason,
+        subject_latest, snippet_latest, last_direction, last_message_at,
+        message_count, inbound_count, muse_reply_count, human_reply_count, unread_count,
+        intent_grade, stage_label, ai_analysis_json, ai_analyzed_at, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE
+        mailbox=VALUES(mailbox),
+        customer_domain=VALUES(customer_domain),
+        customer_name=VALUES(customer_name),
+        company=VALUES(company),
+        country=VALUES(country),
+        customer_id=VALUES(customer_id),
+        lead_id=VALUES(lead_id),
+        owner_id=VALUES(owner_id),
+        owner_name=VALUES(owner_name),
+        takeover_status=VALUES(takeover_status),
+        takeover_by=VALUES(takeover_by),
+        takeover_at=VALUES(takeover_at),
+        takeover_reason=VALUES(takeover_reason),
+        subject_latest=VALUES(subject_latest),
+        snippet_latest=VALUES(snippet_latest),
+        last_direction=VALUES(last_direction),
+        last_message_at=VALUES(last_message_at),
+        message_count=VALUES(message_count),
+        inbound_count=VALUES(inbound_count),
+        muse_reply_count=VALUES(muse_reply_count),
+        human_reply_count=VALUES(human_reply_count),
+        unread_count=VALUES(unread_count),
+        intent_grade=VALUES(intent_grade),
+        stage_label=VALUES(stage_label),
+        ai_analysis_json=VALUES(ai_analysis_json),
+        ai_analyzed_at=VALUES(ai_analyzed_at),
+        updated_at=VALUES(updated_at)`,
+      [
+        thread.id,
+        thread.teamId,
+        thread.mailbox,
+        thread.customerEmail,
+        thread.customerDomain,
+        thread.customerName,
+        thread.company,
+        thread.country,
+        thread.customerId,
+        thread.leadId,
+        thread.ownerId,
+        thread.ownerName,
+        thread.takeoverStatus,
+        thread.takeoverBy,
+        thread.takeoverAt ? mysqlDate(thread.takeoverAt) : null,
+        thread.takeoverReason,
+        thread.subjectLatest.slice(0, 300),
+        thread.snippetLatest.slice(0, 500),
+        thread.lastDirection,
+        mysqlDate(thread.lastMessageAt),
+        thread.messageCount,
+        thread.inboundCount,
+        thread.museReplyCount,
+        thread.humanReplyCount,
+        thread.unreadCount,
+        thread.intentGrade,
+        thread.stageLabel.slice(0, 80),
+        thread.aiAnalysis ? JSON.stringify(thread.aiAnalysis) : null,
+        thread.aiAnalyzedAt ? mysqlDate(thread.aiAnalyzedAt) : null,
+        mysqlDate(thread.createdAt),
+        mysqlDate(thread.updatedAt)
+      ]
+    );
+  }
+
+  async listMessagesByThread(threadId: string): Promise<MuseMailMessage[]> {
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_messages WHERE thread_id = ? ORDER BY sent_at ASC, created_at ASC LIMIT 300",
+      [threadId]
+    );
+    return stored.map(mapMessageRow);
+  }
+
+  async findMessageByExternalId(teamId: string, externalMessageId: string): Promise<MuseMailMessage | null> {
+    if (!externalMessageId.trim()) return null;
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_messages WHERE team_id = ? AND external_message_id = ? LIMIT 1",
+      [teamId, externalMessageId.trim()]
+    );
+    return stored.length ? mapMessageRow(stored[0]) : null;
+  }
+
+  async insertMessage(message: MuseMailMessage): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO muse_mail_messages (
+        id, thread_id, team_id, mailbox, external_message_id, external_thread_id,
+        direction, from_email, from_name, to_email, cc_emails_json,
+        subject, body_text, body_html, muse_rule_name, muse_decision, muse_raw_meta_json,
+        sent_at, created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        message.id,
+        message.threadId,
+        message.teamId,
+        message.mailbox,
+        message.externalMessageId.slice(0, 200),
+        message.externalThreadId.slice(0, 200),
+        message.direction,
+        message.fromEmail.slice(0, 160),
+        message.fromName.slice(0, 120),
+        message.toEmail.slice(0, 160),
+        JSON.stringify(message.ccEmails || []),
+        message.subject.slice(0, 300),
+        message.bodyText,
+        message.bodyHtml,
+        message.museRuleName.slice(0, 200),
+        message.museDecision,
+        message.museRawMeta ? JSON.stringify(message.museRawMeta) : null,
+        mysqlDate(message.sentAt),
+        mysqlDate(message.createdAt)
+      ]
+    );
+  }
+}
+
+class MemoryMuseMailRepository implements MuseMailRepository {
+  private threads = new Map<string, MuseMailThread>();
+  private messages = new Map<string, MuseMailMessage[]>();
+
+  async listThreads(teamId: string): Promise<MuseMailThread[]> {
+    return [...this.threads.values()]
+      .filter((t) => t.teamId === teamId)
+      .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+  }
+
+  async getThreadById(id: string): Promise<MuseMailThread | null> {
+    return this.threads.get(id) || null;
+  }
+
+  async findThreadByCustomerEmail(teamId: string, customerEmail: string, mailbox?: string): Promise<MuseMailThread | null> {
+    const email = customerEmail.trim().toLowerCase();
+    const box = String(mailbox || "").trim().toLowerCase();
+    const all = [...this.threads.values()].filter((t) => t.teamId === teamId && t.customerEmail.toLowerCase() === email);
+    if (box) {
+      const exact = all.find((t) => t.mailbox.toLowerCase() === box);
+      if (exact) return exact;
+    }
+    return all[0] || null;
+  }
+
+  async upsertThread(thread: MuseMailThread): Promise<void> {
+    this.threads.set(thread.id, { ...thread });
+  }
+
+  async listMessagesByThread(threadId: string): Promise<MuseMailMessage[]> {
+    return [...(this.messages.get(threadId) || [])].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
+  }
+
+  async findMessageByExternalId(teamId: string, externalMessageId: string): Promise<MuseMailMessage | null> {
+    if (!externalMessageId.trim()) return null;
+    for (const list of this.messages.values()) {
+      const hit = list.find((m) => m.teamId === teamId && m.externalMessageId === externalMessageId.trim());
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  async insertMessage(message: MuseMailMessage): Promise<void> {
+    const list = this.messages.get(message.threadId) || [];
+    list.push({ ...message });
+    this.messages.set(message.threadId, list);
+  }
+}
+
+const memoryFallbackRepo = new MemoryMuseMailRepository();
+let activeMuseMailRepository: MuseMailRepository | null = null;
+
+export function setMuseMailRepository(repository: MuseMailRepository | null) {
+  activeMuseMailRepository = repository;
+}
+
+export function createMysqlMuseMailRepository(pool: mysql.Pool): MuseMailRepository {
+  return new MysqlMuseMailRepository(pool);
+}
+
+export function getMuseMailRepository(): MuseMailRepository {
+  return activeMuseMailRepository || memoryFallbackRepo;
+}

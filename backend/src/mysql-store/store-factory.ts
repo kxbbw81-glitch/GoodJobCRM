@@ -9,6 +9,7 @@ import { loadProspectCampaignEvents, loadProspectCampaignVersions, loadProspectC
 import { loadAiModelConfigs, loadLeadSourceConfigs, loadLogs, loadMarketTradeObservations, loadOrderEvents, loadOrderFiles, loadOrderItems, loadOrders, loadProducts, loadProviderCatalog, loadProviderConnections, loadProviderRequestLogs, loadProviderResponseCache, loadShipments } from "./loaders/trade.js";
 // === CUSTOM START: quick-quote ===
 import { loadQuickQuoteRecords, mapQuickQuoteRecordRow, QUICK_QUOTE_SQL_COLUMNS } from "./quick-quote.js";
+import { createMysqlMuseMailRepository, setMuseMailRepository } from "./muse-mail.js";
 // === CUSTOM END: quick-quote ===
 import { persistAll } from "./persist-all.js";
 import { ensureSchema } from "./schema/ensure.js";
@@ -226,6 +227,9 @@ export async function createMysqlStore(
   setSupplierRepository(createMysqlSupplierRepository(pool));
   setPackagingPlanRepository(createMysqlPackagingPlanRepository(pool));
   setMailCenterRepository(createMysqlMailCenterRepository(pool));
+  // === CUSTOM START: muse-mail ===
+  setMuseMailRepository(createMysqlMuseMailRepository(pool));
+  // === CUSTOM END: muse-mail ===
   setFileRepository(new MysqlFileRepository(pool));
   setMailCenterSyncService(new MailCenterSyncService(pool, {
     tickMs: Number(process.env.MAIL_CENTER_SYNC_TICK_MS || 60_000),
@@ -924,6 +928,9 @@ export async function createMysqlStore(
     setSupplierRepository(null);
     setPackagingPlanRepository(null);
     setMailCenterRepository(null);
+    // === CUSTOM START: muse-mail ===
+    setMuseMailRepository(null);
+    // === CUSTOM END: muse-mail ===
     setMailCenterSyncService(null);
     setFileRepository(null);
     setResourceHubRepository(null);

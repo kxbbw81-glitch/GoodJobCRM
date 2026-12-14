@@ -50,6 +50,9 @@ import { registerCrmCapabilityHub } from "./capabilities/crm-capability-hub.js";
 import { registerAutoReplyRoutes } from "./routes/auto-reply.js";
 import { startAutoReplyWorker } from "./auto-reply-service.js";
 import { registerAiComputeRoutes } from "./routes/ai-compute.js";
+// === CUSTOM START: muse-mail ===
+import { registerMuseMailRoutes } from "./routes/muse-mail.js";
+// === CUSTOM END: muse-mail ===
 import { loadComputePreferences, loadComputeState } from "./ai-compute.js";
 
 registerCommunicationRoutes(app);
@@ -91,6 +94,9 @@ registerCrmCapabilityHub(app);
 // 自动回复 Bot：客户来消息且业务员没接时替先回一条（模型不通就停，绝不发模板）
 registerAutoReplyRoutes(app);
 registerAiComputeRoutes(app);
+// === CUSTOM START: muse-mail ===
+registerMuseMailRoutes(app);
+// === CUSTOM END: muse-mail ===
 
 registerSwagger(app);
 
