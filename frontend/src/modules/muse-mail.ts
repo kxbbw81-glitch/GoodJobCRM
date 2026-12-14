@@ -124,9 +124,63 @@ function takeoverBadge(status: MuseMailThread["takeoverStatus"]): string {
 
 function directionLabel(dir: MuseMailMessage["direction"]): string {
   if (dir === "inbound") return "客户来信";
-  if (dir === "outbound_muse") return "Muse 自动回复";
+  if (dir === "outbound_muse") return "我方发信 / 自动回复";
   if (dir === "outbound_human") return "业务员人工回复";
-  return "Muse 待审草稿";
+  return "待审草稿";
+}
+
+function csvCell(value: unknown): string {
+  const s = String(value ?? "").replace(/\r?\n/g, " | ");
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+function exportThreadsToCsv() {
+  if (!mmState.threads.length) {
+    toast("当前筛选条件下没有可导出的客户会话");
+    return;
+  }
+  const headers = [
+    "公司/名称", "客户邮箱", "接待邮箱", "负责人", "意向等级", "当前阶段",
+    "往来总封数", "客户来信", "我方发信/AI回", "人工登记", "接管状态", "建议接管",
+    "最近往来时间", "最新主题", "AI综合总结", "客户核心需求", "已承诺/已报价事项",
+    "风险与卡点", "下一步建议"
+  ];
+  const lines = [headers.map(csvCell).join(",")];
+  for (const t of mmState.threads) {
+    const ai = t.aiAnalysis;
+    const takeoverText = t.takeoverStatus === "human_takeover" ? "人工已接管" : t.takeoverStatus === "paused" ? "已暂停AI" : "自动运行";
+    lines.push([
+      t.company || t.customerName || t.customerEmail,
+      t.customerEmail,
+      t.mailbox,
+      t.ownerName || "待分配",
+      t.intentGrade || "未评级",
+      t.stageLabel || ai?.stage || "",
+      t.messageCount,
+      t.inboundCount,
+      t.museReplyCount,
+      t.humanReplyCount,
+      takeoverText,
+      ai?.suggestTakeover ? `是(${ai.suggestTakeoverReason || ""})` : "否",
+      t.lastMessageAt ? t.lastMessageAt.slice(0, 19).replace("T", " ") : "",
+      t.subjectLatest,
+      ai?.summary || "",
+      (ai?.customerNeeds || []).join("；"),
+      (ai?.museCommitments || []).join("；"),
+      (ai?.risksAndBlockers || []).join("；"),
+      (ai?.nextActions || []).join("；")
+    ].map(csvCell).join(","));
+  }
+  const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `邮件协同客户分析总表_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  toast(`已导出 ${mmState.threads.length} 位客户分析总表（Excel 可直接打开）`);
 }
 
 async function fetchOverview() {
@@ -285,15 +339,17 @@ function renderPanelHtml() {
     <div class="mm-wrap">
       <header class="mm-topbar">
         <div>
-          <p class="eyebrow" style="margin:0;font-size:11.5px;color:var(--brand,#0f766e);font-weight:600;">MUSE MAIL COLLABORATION · 邮件白盒中枢</p>
-          <h1>Muse 邮件协同与客户分析</h1>
+          <p class="eyebrow" style="margin:0;font-size:11.5px;color:var(--brand,#0f766e);font-weight:600;">MAIL COLLABORATION · 全邮箱白盒协同与 AI 客户分析</p>
+          <h1>邮件协同与客户分析</h1>
           <p class="mm-sub">
-            ${isSupervisor ? "主管/管理员视图：全团队全部邮箱透明可见 · 自动串联同一客户全部往来邮件并提炼 AI 洞察" : "业务员视图：展示归属您的客户往来邮件、Muse 自动回复记录与 AI 分析"}
+            ${isSupervisor ? "主管/管理员视图：全团队全部邮箱透明可见 · 自动串联同一客户全部来信与发信并提炼 AI 洞察" : "业务员视图：展示归属您的客户往来邮件、自动回复记录与 AI 分析"}
           </p>
         </div>
         <div class="mm-actions">
-          ${isSupervisor ? `<button class="btn" type="button" id="mmSimulateBtn">模拟推入多轮对话</button>` : ""}
-          ${isSupervisor ? `<button class="btn btn-primary" type="button" id="mmConfigBtn">Muse 接入配置 / Token</button>` : ""}
+          <button class="btn" type="button" id="mmExportCsvBtn">导出分析总表 (Excel)</button>
+          <button class="btn" type="button" id="mmBatchAnalyzeBtn">批量 AI 复盘</button>
+          ${isSupervisor ? `<button class="btn" type="button" id="mmSimulateBtn">模拟联调</button>` : ""}
+          ${isSupervisor ? `<button class="btn btn-primary" type="button" id="mmConfigBtn">同步密钥 / 接入配置</button>` : ""}
           <button class="btn" type="button" id="mmRefreshBtn">刷新</button>
         </div>
       </header>
@@ -490,6 +546,26 @@ function renderPanelHtml() {
 function bindMuseEvents() {
   qs<HTMLButtonElement>("#mmRefreshBtn")?.addEventListener("click", () => {
     void renderMuseMail();
+  });
+
+  qs<HTMLButtonElement>("#mmExportCsvBtn")?.addEventListener("click", () => {
+    exportThreadsToCsv();
+  });
+
+  qs<HTMLButtonElement>("#mmBatchAnalyzeBtn")?.addEventListener("click", async () => {
+    try {
+      const res = await api<{ queued: number; totalVisible: number }>("/api/muse-mail/analyze-pending", {
+        method: "POST",
+        body: JSON.stringify({ forceAll: false })
+      });
+      if (res.queued > 0) {
+        toast(`已将 ${res.queued} 位待复盘客户加入后台 AI 分析队列，请稍后点击「刷新」查看结果`);
+      } else {
+        toast(`当前 ${res.totalVisible} 位客户均已完成最新 AI 复盘`);
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "批量复盘启动失败");
+    }
   });
 
   qs<HTMLButtonElement>("#mmConfigBtn")?.addEventListener("click", () => {

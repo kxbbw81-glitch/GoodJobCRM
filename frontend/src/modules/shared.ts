@@ -326,7 +326,7 @@ export const viewLabels: Record<string, string> = {
   reminders: "跟进提醒",
   "plan-growth": "计划任务",
   "quick-quote": "快速报价",
-  "muse-mail": "Muse 邮件协同",
+  "muse-mail": "邮件协同分析",
   documents: "单据平台",
   "file-center": "文件中心",
   commission: "提成对账",

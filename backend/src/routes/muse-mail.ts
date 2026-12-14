@@ -166,6 +166,7 @@ interface RawMuseEventInput {
   sent_at?: string;
   timestamp?: string;
   meta?: Record<string, unknown>;
+  _skipAutoAnalyze?: boolean;
 }
 
 async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhookConfig) {
@@ -402,14 +403,36 @@ async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhook
 
   await repo.upsertThread(thread);
 
-  // 自动异步刷新多封往来邮件的 AI 客户分析（不阻塞 Muse Webhook 返回）
-  if (config.autoAnalyzeOnNewMessage) {
-    const threadIdToAnalyze = thread.id;
-    setImmediate(async () => {
+  // 自动异步刷新多封往来邮件的 AI 客户分析（单条请求时直接入队，批量请求由外层按 threadId 去重触发）
+  if (config.autoAnalyzeOnNewMessage && !raw._skipAutoAnalyze) {
+    enqueueThreadAiAnalysis(thread.id);
+  }
+
+  return { duplicated: false, thread, message };
+}
+
+const aiAnalysisQueue: string[] = [];
+const aiAnalysisQueuedSet = new Set<string>();
+let aiAnalysisRunning = 0;
+const AI_ANALYSIS_CONCURRENCY = 2;
+
+function enqueueThreadAiAnalysis(threadId: string) {
+  if (!threadId || aiAnalysisQueuedSet.has(threadId)) return;
+  aiAnalysisQueuedSet.add(threadId);
+  aiAnalysisQueue.push(threadId);
+  drainAiAnalysisQueue();
+}
+
+function drainAiAnalysisQueue() {
+  while (aiAnalysisRunning < AI_ANALYSIS_CONCURRENCY && aiAnalysisQueue.length > 0) {
+    const threadId = aiAnalysisQueue.shift()!;
+    aiAnalysisRunning += 1;
+    void (async () => {
       try {
-        const latestThread = await repo.getThreadById(threadIdToAnalyze);
+        const repo = getMuseMailRepository();
+        const latestThread = await repo.getThreadById(threadId);
         if (!latestThread) return;
-        const allMsgs = await repo.listMessagesByThread(threadIdToAnalyze);
+        const allMsgs = await repo.listMessagesByThread(threadId);
         const analysis = await analyzeMuseMailThread(latestThread, allMsgs);
         latestThread.aiAnalysis = analysis;
         latestThread.intentGrade = analysis.intentGrade;
@@ -418,12 +441,14 @@ async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhook
         latestThread.updatedAt = new Date().toISOString();
         await repo.upsertThread(latestThread);
       } catch {
-        // 异步分析失败不影响主入库流程
+        // 后台分析失败不影响入库
+      } finally {
+        aiAnalysisQueuedSet.delete(threadId);
+        aiAnalysisRunning -= 1;
+        drainAiAnalysisQueue();
       }
-    });
+    })();
   }
-
-  return { duplicated: false, thread, message };
 }
 
 export function registerMuseMailRoutes(app: Express) {
@@ -452,9 +477,13 @@ export function registerMuseMailRoutes(app: Express) {
       error?: string;
     }> = [];
 
+    const touchedThreadIds = new Set<string>();
     for (let i = 0; i < rawList.length; i++) {
       try {
-        const out = await ingestSingleMuseEvent(rawList[i], auth.config);
+        const out = await ingestSingleMuseEvent({ ...rawList[i], _skipAutoAnalyze: true }, auth.config);
+        if (out.thread?.id && !out.duplicated) {
+          touchedThreadIds.add(out.thread.id);
+        }
         results.push({
           index: i,
           ok: true,
@@ -468,6 +497,12 @@ export function registerMuseMailRoutes(app: Express) {
           ok: false,
           error: err instanceof Error ? err.message : String(err)
         });
+      }
+    }
+
+    if (auth.config.autoAnalyzeOnNewMessage) {
+      for (const tid of touchedThreadIds) {
+        enqueueThreadAiAnalysis(tid);
       }
     }
 
@@ -612,6 +647,22 @@ export function registerMuseMailRoutes(app: Express) {
     await repo.upsertThread(thread);
 
     res.json({ thread, analysis });
+  }));
+
+  app.post("/api/muse-mail/analyze-pending", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const allTeamThreads = await repo.listThreads(user.teamId);
+    const visible = allTeamThreads.filter((t) => canUserSeeThread(user, t));
+    const forceAll = Boolean(req.body?.forceAll);
+    const targets = visible.filter((t) => forceAll || !t.aiAnalysis || t.aiAnalysis.analyzedMessageCount < t.messageCount);
+    for (const t of targets) {
+      enqueueThreadAiAnalysis(t.id);
+    }
+    res.json({ ok: true, queued: targets.length, totalVisible: visible.length });
   }));
 
   app.patch("/api/muse-mail/threads/:id/takeover", requireAuth, asyncRoute(async (req: Request, res: Response) => {
